@@ -1,6 +1,7 @@
-import { ButtonItem, Dropdown, TextField, Focusable, Navigation, Router, GamepadButton } from "@decky/ui";
+import { ButtonItem, Dropdown, TextField, Focusable, Navigation, Router, GamepadButton, DialogButton } from "@decky/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
+import type { GamepadEvent } from "@decky/ui";
 import {
   FaBroom, FaCog, FaDownload, FaExclamationTriangle, FaFolderOpen, FaHdd,
   FaHome, FaList, FaSave, FaSearch, FaSyncAlt, FaUndo,
@@ -80,7 +81,22 @@ function Source({value}:{value:GameType}){
   </span>;
 }
 
-const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision,selected,onHold}:{items:Entry[];onOpen:(entry:Entry)=>void;artEnabled:boolean;artRevision:number;selected?:ReadonlySet<string>;onHold?:(entry:Entry)=>void}){
+function RowControl({entry,selected,onOpen,onSelectionShortcut,onReviewShortcut,children}:{
+  entry:Entry;selected?:ReadonlySet<string>;onOpen:(entry:Entry)=>void;
+  onSelectionShortcut?:(event:GamepadEvent,entry:Entry)=>void;onReviewShortcut?:(event:GamepadEvent)=>void;children:ReactNode;
+}){
+  if(!onSelectionShortcut)return <ButtonItem layout="below" onClick={()=>onOpen(entry)}>{children}</ButtonItem>;
+  const disabled=!!selected&&!eligible(entry,true);
+  return <DialogButton disabled={disabled} onClick={()=>onOpen(entry)}
+    onOptionsButton={e=>onSelectionShortcut(e,entry)}
+    onOptionsActionDescription={selected?"Exit selection":"Select games"}
+    onMenuButton={selected?onReviewShortcut:undefined}
+    onMenuActionDescription={selected?"Review cleanup":undefined}>
+    {children}
+  </DialogButton>;
+}
+
+const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision,selected,onHold,onSelectionShortcut,onReviewShortcut}:{items:Entry[];onOpen:(entry:Entry)=>void;artEnabled:boolean;artRevision:number;selected?:ReadonlySet<string>;onHold?:(entry:Entry)=>void;onSelectionShortcut?:(event:GamepadEvent,entry:Entry)=>void;onReviewShortcut?:(event:GamepadEvent)=>void}){
   const hold=useGameHold(onHold?key=>{const item=items.find(e=>gameKey(e)===key);if(item)onHold(item);}:undefined);
   if(!items.length)return <div className="gm-empty">No games match these filters. Run a scan or change the filters.</div>;
   return <div className="gm-card gm-game-table">
@@ -92,7 +108,8 @@ const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision,sel
       onPointerDownCapture={e=>hold.down(e,gameKey(entry))} onPointerMoveCapture={hold.move}
       onPointerUpCapture={hold.end} onPointerCancelCapture={hold.end} onLostPointerCapture={hold.end}
       onClickCapture={e=>hold.click(e,gameKey(entry))} onContextMenuCapture={hold.contextMenu}>
-      <ButtonItem layout="below" disabled={!!selected&&!eligible(entry,true)} onClick={()=>onOpen(entry)}>
+      <RowControl entry={entry} selected={selected} onOpen={onOpen} onSelectionShortcut={onSelectionShortcut} onReviewShortcut={onReviewShortcut}>
+
         <div className="gm-game-row-content">
           <div className="gm-game-cell">
             {selected?<span className="gm-batch-mark" aria-hidden="true">{!eligible(entry,true)?"—":selected.has(gameKey(entry))?"☑":"☐"}</span>:null}
@@ -110,7 +127,7 @@ const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision,sel
           <span className="gm-table-size">{bytes(entry.bytes)}</span>
           {selected?<span className="gm-sr-only">{selected.has(gameKey(entry))?"Selected":"Not selected"}</span>:<FaChevronRight className="gm-game-chevron"/>}
         </div>
-      </ButtonItem>
+      </RowControl>
     </div>)}
   </div>;
 });
@@ -553,29 +570,45 @@ export function ModernGameSweep(){
     void handleRun(async()=>{await requestDeckyUpdate(update);});
   }
 
-  function shortcutAllowed(event:CustomEvent<{button?:number;is_repeat?:boolean}>){
-    const target=event.target;
-    return view==="games"&&!dialog&&!entry&&!loading&&!event.detail?.is_repeat&&
-      target instanceof Element&&!!rootRef.current?.contains(target)&&!target.closest("input,textarea,[contenteditable=true],.gm-native-control");
+  function shortcutAllowed(event:GamepadEvent){
+    return view==="games"&&!dialog&&!entry&&!loading&&!busyRef.current&&!scanningRef.current&&!event.detail?.is_repeat;
   }
-  function selectionShortcut(event:CustomEvent<{button?:number;is_repeat?:boolean}>){
-    if(!shortcutAllowed(event))return;
-    event.preventDefault();event.stopPropagation();
+  function consumeShortcut(event:GamepadEvent){
+    event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();
+  }
+  function selectionShortcut(event:GamepadEvent,item?:Entry){
+    if(!shortcutAllowed(event)||event.defaultPrevented)return;
+    // Native leaf callback supplies the exact row, even when Steam's custom
+    // event target is a focus-tree node rather than a DOM element.
+    if(!item){
+      const root=rootRef.current;
+      const target=event.target;
+      if(!root||!(target instanceof Element)||!root.contains(target)||
+        target.closest("input,textarea,[contenteditable=true],.gm-native-control"))return;
+      const row=target.closest<HTMLElement>("[data-game-key]")||
+        root.ownerDocument.activeElement?.closest<HTMLElement>("[data-game-key]")||
+        root.querySelector(".gm-game-row-wrap .gpfocus")?.closest<HTMLElement>("[data-game-key]");
+      const key=row?.dataset.gameKey;
+      item=key?artworkEntries.get(key):undefined;
+    }
+    consumeShortcut(event);
     if(selectMode){exitSelection();return;}
-    const root=rootRef.current!;
-    const target=event.target as Element;
-    const row=target.closest<HTMLElement>("[data-game-key]")||
-      root.ownerDocument.activeElement?.closest<HTMLElement>("[data-game-key]")||
-      root.querySelector(".gm-game-row-wrap .gpfocus")?.closest<HTMLElement>("[data-game-key]");
-    const key=row?.dataset.gameKey;
-    enterSelection(key?artworkEntries.get(key):undefined);
+    enterSelection(item);
   }
-  function batchShortcut(event:CustomEvent<{button?:number;is_repeat?:boolean}>){
-    if(!selectMode||event.detail?.button!==GamepadButton.START||!shortcutAllowed(event))return;
-    event.preventDefault();event.stopPropagation();reviewBatch();
+  function reviewShortcut(event:GamepadEvent){
+    if(!selectMode||!shortcutAllowed(event)||event.defaultPrevented)return;
+    consumeShortcut(event);reviewBatch();
+  }
+  // Steam delivers onButtonDown separately on some clients. Handle only
+  // the menu button here; Y is owned by each native DialogButton.
+  function batchShortcut(event:GamepadEvent){
+    if(event.detail?.button!==GamepadButton.START)return;
+    const target=event.target;
+    if(!(target instanceof Element)||!rootRef.current?.contains(target)||target.closest(".gm-native-control"))return;
+    reviewShortcut(event);
   }
 
-  return <Focusable onCancelButton={back} onOptionsButton={selectionShortcut} onOptionsActionDescription={view==="games"&&!dialog&&!entry?(selectMode?"Exit selection":"Select games"):undefined} onButtonDown={batchShortcut} onGamepadDirection={onDirection} flow-children="row" style={{width:"100%",height:"100%",minHeight:0}}>
+  return <Focusable onCancelButton={back} onOptionsButton={e=>selectionShortcut(e)} onOptionsActionDescription={view==="games"&&!dialog&&!entry?(selectMode?"Exit selection":"Select games"):undefined} onButtonDown={batchShortcut} onGamepadDirection={onDirection} flow-children="row" style={{width:"100%",height:"100%",minHeight:0}}>
     <div ref={rootRef} className="gm-shell">
       <style>{modernStyle}</style>
       <aside className="gm-rail" inert={!!entry||!!dialog} aria-hidden={entry||dialog?true:undefined}>
@@ -594,7 +627,7 @@ export function ModernGameSweep(){
           <div>SteamOS Game Mode</div>
           <div>↑↓←→ Navigate · A Select</div>
           <div>B Back / Close</div>
-          <div>v0.8.7 test</div>
+          <div>v0.8.8 test</div>
         </div>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
@@ -665,7 +698,7 @@ export function ModernGameSweep(){
               <Action onClick={exitSelection}>Cancel</Action>
               <Action kind="primary" disabled={loading||!selectedGames.length||!!scan?.missing_libraries?.length} onClick={reviewBatch}>Review cleanup</Action>
             </Focusable>:null}
-            <GameTable items={visibleGames} onOpen={selectMode?toggleGame:openEntry} onHold={!selectMode?holdGame:undefined} selected={selectMode?selected:undefined} artEnabled={artEnabled} artRevision={artRevision}/>
+            <GameTable items={visibleGames} onOpen={selectMode?toggleGame:openEntry} onHold={!selectMode?holdGame:undefined} onSelectionShortcut={selectionShortcut} onReviewShortcut={reviewShortcut} selected={selectMode?selected:undefined} artEnabled={artEnabled} artRevision={artRevision}/>
             {visible.length>visibleLimit?<div className="gm-section-head">
               <span className="gm-smallnote">Showing {Math.min(visibleLimit,visible.length)} of {visible.length} entries</span>
               <Action onClick={()=>setVisibleLimit(v=>v+60)}>Show 60 more games</Action>
@@ -702,7 +735,7 @@ export function ModernGameSweep(){
           {view==="settings"&&<div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.7 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">GameSweep v0.8.8 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:

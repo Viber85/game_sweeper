@@ -47,3 +47,14 @@ assert.deepEqual([...toggleSelection(first,"a",2)],[]);
 assert.deepEqual([...toggleSelection(first,"b",1)],["a"]);
 assert.deepEqual([...first],["a"]);
 console.log("Selection helpers passed");
+
+import {readFileSync} from "node:fs";
+const modern=readFileSync(new URL("../src/modern.tsx",import.meta.url),"utf8");
+const row=modern.slice(modern.indexOf("function RowControl("),modern.indexOf("const GameTable=memo("));
+assert.match(row,/<DialogButton disabled=\{disabled\}/);
+assert.match(row,/onOptionsButton=\{e=>onSelectionShortcut\(e,entry\)\}/);
+assert.match(row,/onMenuButton=\{selected\?onReviewShortcut:undefined\}/);
+assert.match(modern,/onSelectionShortcut=\{selectionShortcut\}/);
+assert.match(modern,/if\(!item\)\{/);
+assert.match(modern,/event\.stopImmediatePropagation\(\)/);
+console.log("Native row shortcut wiring checks passed");

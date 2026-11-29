@@ -1,4 +1,8 @@
-# GameSweep v0.8.7
+# GameSweep v0.8.8
+
+## v0.8.8 — Native Y shortcut
+
+Games rows use Decky's native DialogButton with a direct onOptionsButton handler bound to the exact game. The route-level fallback remains for other controls; child events are consumed to prevent duplicate toggles. START also has a native row menu callback. Overview rows and cleanup backend remain unchanged. Physical controller verification is required.
 
 ## v0.8.7 — Simplified multi-select
 
@@ -64,7 +68,7 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 ## Installation
 
 1. Install Decky Loader on SteamOS.
-2. Download **GameSweep-v0.8.7.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
+2. Download **GameSweep-v0.8.8.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
 3. In Decky developer settings, select **Install Plugin from ZIP File** and choose the downloaded release ZIP.
 4. Select GameSweep in the Decky menu; it automatically enters fullscreen.
 5. Open **Settings → Check for updates** to check GitHub Releases for future versions.
