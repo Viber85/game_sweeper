@@ -1,5 +1,5 @@
 import { ButtonItem, Dropdown, TextField, Focusable, Navigation, Router } from "@decky/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import {
   FaBroom, FaCog, FaDownload, FaExclamationTriangle, FaFolderOpen, FaHdd,
@@ -68,7 +68,7 @@ function Source({value}:{value:GameType}){
   </span>;
 }
 
-function GameTable({items,onOpen}:{items:Entry[];onOpen:(entry:Entry)=>void}){
+const GameTable=memo(function GameTable({items,onOpen}:{items:Entry[];onOpen:(entry:Entry)=>void}){
   if(!items.length)return <div className="gm-empty">No games match these filters. Run a scan or change the filters.</div>;
   return <div className="gm-card gm-game-table">
     <div className="gm-table-head">
@@ -95,7 +95,7 @@ function GameTable({items,onOpen}:{items:Entry[];onOpen:(entry:Entry)=>void}){
       </ButtonItem>
     </div>)}
   </div>;
-}
+});
 
 function Metric({title,value,note,accent=false}:{
   title:string;value:string;note:string;accent?:boolean;
@@ -140,6 +140,8 @@ export function ModernGameSweep(){
   const [scan,setScan]=useState<ScanData|null>(null);
   const [busy,setBusy]=useState(false);
   const [scanning,setScanning]=useState(false);
+  const scanningRef=useRef(false);
+  const busyRef=useRef(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [entry,setEntry]=useState<Entry|null>(null);
@@ -193,13 +195,14 @@ export function ModernGameSweep(){
     return ()=>window.clearTimeout(timer);
   },[dialog?.kind,entry?.id,entry?.library]);
 
-  function openEntry(item:Entry){
+  const openEntry=useCallback((item:Entry)=>{
     lastGameKey.current=item.library+"|"+item.id;
     setEntry(item);
-  }
+  },[]);
 
   const refresh=useCallback(async()=>{
-    setScanning(true);setError("");
+    if(scanningRef.current)return;
+    scanningRef.current=true;setScanning(true);setError("");
     try{
       const result=await scanStorage();
       setScan(result);
@@ -207,7 +210,7 @@ export function ModernGameSweep(){
         setNotice("Some Steam libraries are unavailable. Destructive actions will be blocked.");
       }
     }catch(e){setError("Storage scan failed: "+String(e));}
-    finally{setScanning(false);}
+    finally{scanningRef.current=false;setScanning(false);}
   },[]);
 
   const loadBackups=useCallback(async()=>{
@@ -235,7 +238,7 @@ export function ModernGameSweep(){
   }
 
   function back(){
-    if(busy)return;
+    if(busyRef.current)return;
     if(dialog){
       setDialog(dialog.kind==="storagePicker"&&returnDialog?returnDialog:null);
       setReturnDialog(null);setError("");return;
@@ -245,29 +248,37 @@ export function ModernGameSweep(){
   }
 
   const all=scan?.entries||[];
-  const visible=useMemo(()=>all.filter(item=>
-    (disk==="all"||disk===item.library)&&
-    (status==="all"||item.status===status)&&
-    (source==="all"||item.game_type===source)&&
-    (!search||item.name.toLowerCase().includes(search.toLowerCase())||item.id.includes(search))
-  ).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="status"?a.status.localeCompare(b.status):b.bytes-a.bytes),[scan,disk,status,source,search,sort]);
-  const topGames=useMemo(()=>[...all].sort((a,b)=>b.bytes-a.bytes).slice(0,5),[scan]);
+  const visible=useMemo(()=>{
+    const query=search.toLowerCase();
+    return (scan?.entries||[]).filter(item=>
+      (disk==="all"||disk===item.library)&&
+      (status==="all"||item.status===status)&&
+      (source==="all"||item.game_type===source)&&
+      (!query||item.name.toLowerCase().includes(query)||item.id.includes(search))
+    ).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="status"?a.status.localeCompare(b.status):b.bytes-a.bytes);
+  },[scan,disk,status,source,search,sort]);
+  const visibleGames=useMemo(()=>visible.slice(0,visibleLimit),[visible,visibleLimit]);
+  // The backend already orders rows by descending byte count.
+  const topGames=useMemo(()=>(scan?.entries||[]).slice(0,5),[scan]);
   const disks=scan?.disks||[];
   const activeDisk=disks.find(d=>d.library===disk)||disks[0];
   const usedPct=activeDisk?.total?Math.max(0,Math.min(100,Math.round(100*activeDisk.used/activeDisk.total))):0;
-  const prefixTotal=all.reduce((s,i)=>s+i.prefix_bytes,0);
-  const shaderTotal=all.reduce((s,i)=>s+i.shader_bytes,0);
-  const candidates=all.filter(x=>x.status!=="installed");
-  const reviewCount=all.filter(x=>x.status==="review").length;
-  const potential=scan?.summary.candidate_bytes??candidates.reduce((s,x)=>s+x.bytes,0);
+  const totals=useMemo(()=>{
+    let prefixTotal=0,shaderTotal=0;
+    for(const item of scan?.entries||[]){prefixTotal+=item.prefix_bytes;shaderTotal+=item.shader_bytes;}
+    return {prefixTotal,shaderTotal};
+  },[scan]);
+  const {prefixTotal,shaderTotal}=totals;
+  const reviewCount=scan?.summary.review??0;
+  const potential=scan?.summary.candidate_bytes??0;
   const loading=scanning||busy;
 
   async function handleRun(task:()=>Promise<void>){
-    if(busy)return;
-    setBusy(true);setError("");
+    if(busyRef.current||scanningRef.current)return;
+    busyRef.current=true;setBusy(true);setError("");
     try{await task();}
     catch(e){setError(String(e));}
-    finally{setBusy(false);}
+    finally{busyRef.current=false;setBusy(false);}
   }
 
   function beginCleanup(item:Entry){
@@ -431,7 +442,7 @@ export function ModernGameSweep(){
           <div>SteamOS Game Mode</div>
           <div>↑↓←→ Navigate · A Select</div>
           <div>B Back / Close</div>
-          <div>v0.8.2 test</div>
+          <div>v0.8.3 test</div>
         </div>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
@@ -496,7 +507,7 @@ export function ModernGameSweep(){
               <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={sort} rgOptions={[{data:"size",label:"Largest first"},{data:"name",label:"Name A–Z"},{data:"status",label:"Status"}]} onChange={o=>setSort(String(o.data))}/></div>
             </Focusable>
             <div className="gm-section-head"><div><h2>Scan results</h2><small>{visible.length} of {all.length} entries · select a game to open details</small></div></div>
-            <GameTable items={visible.slice(0,visibleLimit)} onOpen={openEntry}/>
+            <GameTable items={visibleGames} onOpen={openEntry}/>
             {visible.length>visibleLimit?<div className="gm-section-head">
               <span className="gm-smallnote">Showing {Math.min(visibleLimit,visible.length)} of {visible.length} entries</span>
               <Action onClick={()=>setVisibleLimit(v=>v+60)}>Show 60 more games</Action>
@@ -532,7 +543,7 @@ export function ModernGameSweep(){
           {view==="settings"&&<div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.2 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">GameSweep v0.8.3 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:

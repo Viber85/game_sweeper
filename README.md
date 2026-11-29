@@ -1,4 +1,8 @@
-# GameSweep v0.8.2
+# GameSweep v0.8.3
+
+## v0.8.3 — focused scanning and render efficiency
+
+Fresh global library and game metadata checks remain mandatory; cleanup and save operations no longer measure unrelated game directories. Save selection skips game-data size walks entirely. The full storage scan still measures all game data. The default UI memoizes game lists and summary metrics and guards against duplicate requests. Active Proton prefix checks also apply to shader-only cleanup. Navigation, layout and classic fallback remain unchanged. Actual SteamOS performance is not yet benchmarked.
 
 ## v0.8.2 — controller navigation
 
@@ -44,7 +48,7 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 ## Installation
 
 1. Install Decky Loader on SteamOS.
-2. Download **GameSweep-v0.8.2.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
+2. Download **GameSweep-v0.8.3.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
 3. In Decky developer settings, select **Install Plugin from ZIP File** and choose the downloaded release ZIP.
 4. Select GameSweep in the Decky menu; it automatically enters fullscreen.
 5. Open **Settings → Check for updates** to check GitHub Releases for future versions.

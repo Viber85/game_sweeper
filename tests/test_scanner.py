@@ -1,9 +1,10 @@
 """Run with python -m unittest discover -s tests -v."""
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from scanner import discover_libraries, scan
+from scanner import discover_libraries, scan, directory_bytes
 
 
 class ScannerTests(unittest.TestCase):
@@ -63,6 +64,47 @@ class ScannerTests(unittest.TestCase):
         (self.apps / "compatdata/3456789012").mkdir(parents=True)
         result = scan(self.home, self.cache)
         self.assertEqual(result["entries"][0]["status"], "review")
+
+    def test_targeted_scan_measures_only_selected_game(self):
+        for appid in ("123", "456"):
+            for category in ("compatdata", "shadercache"):
+                folder = self.apps / category / appid
+                folder.mkdir(parents=True)
+                (folder / "data").write_bytes(b"x" * 10)
+        with patch("scanner.directory_bytes", wraps=directory_bytes) as measured:
+            result = scan(self.home, self.cache, selection=(str(self.steam), "123"))
+            self.assertEqual([row["id"] for row in result["entries"]], ["123"])
+            self.assertEqual(result["entries"][0]["bytes"], 20)
+            self.assertEqual(measured.call_count, 2)
+            self.assertTrue(all(call.args[0].name == "123" for call in measured.call_args_list))
+        with patch("scanner.directory_bytes", side_effect=AssertionError("Unexpected size walk")):
+            result = scan(self.home, self.cache, selection=(str(self.steam), "123"), measure=False)
+            self.assertEqual(result["entries"][0]["prefix_path"], str(self.apps / "compatdata/123"))
+            self.assertEqual(result["entries"][0]["bytes"], 0)
+
+    def test_targeted_scan_preserves_global_classification(self):
+        other = Path(self.tmp.name) / "external"
+        (other / "steamapps").mkdir(parents=True)
+        (self.apps / "libraryfolders.vdf").write_text('"libraryfolders" { "1" { "path" "' + str(other) + '" } }')
+        manifest = other / "steamapps/appmanifest_123.acf"
+        manifest.write_text('"AppState" { "appid" "123" "name" "Other library" }')
+        (self.apps / "compatdata/123").mkdir(parents=True)
+        first = scan(self.home, self.cache, selection=(str(self.steam), "123"), measure=False)
+        self.assertEqual(first["entries"][0]["status"], "installed")
+        manifest.unlink()
+        second = scan(self.home, self.cache, selection=(str(self.steam), "123"), measure=False)
+        self.assertEqual(second["entries"][0]["status"], "candidate")
+        (other / "steamapps").rmdir()
+        third = scan(self.home, self.cache, selection=(str(self.steam), "123"), measure=False)
+        self.assertTrue(third["missing_libraries"])
+        self.assertEqual(third["entries"][0]["status"], "review")
+
+    def test_linked_category_is_not_scanned(self):
+        outside = Path(self.tmp.name) / "outside"
+        (outside / "123").mkdir(parents=True)
+        (self.apps / "compatdata").symlink_to(outside, target_is_directory=True)
+        result = scan(self.home, self.cache)
+        self.assertEqual(result["entries"], [])
 
     def test_missing_steam_returns_empty(self):
         libraries, missing = discover_libraries(self.home / "other")

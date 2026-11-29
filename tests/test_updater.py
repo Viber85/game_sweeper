@@ -52,6 +52,20 @@ class UpdaterTests(unittest.TestCase):
             data = updater._github_update()
         self.assertFalse(data["available"])
 
+    def test_wrong_release_path_and_malformed_assets_are_rejected(self):
+        wrong = release("99.0.0")
+        wrong["assets"][0]["browser_download_url"] = "https://github.com/Viber85/game_sweeper/releases/download/v1.0.0/other.zip"
+        with patch.object(updater, "_download_json", return_value=[
+            wrong, {"tag_name": None}, {"tag_name": "v99.0.1", "assets": None}
+        ]):
+            self.assertFalse(updater._github_update()["available"])
+
+    def test_package_and_backend_versions_match(self):
+        import json
+        from pathlib import Path
+        package = Path(__file__).resolve().parent.parent / "package.json"
+        self.assertEqual(updater.VERSION, json.loads(package.read_text())["version"])
+
     def test_loader_bridge_is_not_plugin_rpc(self):
         """Guard against regressing to @decky/api.call('utilities/install_plugin')."""
         from pathlib import Path

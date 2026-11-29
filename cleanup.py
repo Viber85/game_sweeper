@@ -87,7 +87,7 @@ def _target_stat(library: str, appid: str, kind: str) -> tuple[Path, os.stat_res
 
 def _current_selection(home: Path, cache_file: Path, library: str, appid: str, kind: str, allow_installed: bool = False) -> dict[str, Any]:
     _validate_input(library, appid, kind)
-    current = scan(home, cache_file)
+    current = scan(home, cache_file, selection=(library, appid))
     if current["missing_libraries"]:
         raise CleanupError("One or more Steam libraries are offline; cleanup is disabled")
     if library not in current["libraries"]:
@@ -101,7 +101,9 @@ def _current_selection(home: Path, cache_file: Path, library: str, appid: str, k
     target, info = _target_stat(library, appid, kind)
     if not match.get(key) or Path(match[key]) != target:
         raise CleanupError("Requested folder is not part of the current scan")
-    if _running_app_or_prefix(appid, target):
+    # Shader paths differ from the Proton prefix advertised by Wine.
+    running_target = Path(library) / "steamapps/compatdata" / appid if kind == "shader" else target
+    if _running_app_or_prefix(appid, running_target):
         raise CleanupError("A process for this game or Proton prefix appears to be running")
     return {
         "library": library,
@@ -176,7 +178,7 @@ def preview_all_cleanup(home: Path, cache_file: Path, library: str,
     if not isinstance(allow_installed, bool):
         raise CleanupError("Invalid installed-game authorization")
     _validate_input(library, appid, "prefix")
-    snapshot = scan(home, cache_file)
+    snapshot = scan(home, cache_file, selection=(library, appid), measure=False)
     if snapshot["missing_libraries"]:
         raise CleanupError("One or more Steam libraries are offline; cleanup is disabled")
     if library not in snapshot["libraries"]:

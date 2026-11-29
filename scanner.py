@@ -18,6 +18,7 @@ from shortcuts import collect_shortcuts
 
 VALUE = re.compile(r'"([^"\\]+)"\s+"((?:\\.|[^"\\])*)"')
 MAX_CACHE_ENTRIES = 30000
+VERSION = "0.8.3"
 
 
 def vdf_pairs(text: str):
@@ -142,11 +143,11 @@ def directory_bytes(folder: Path) -> int:
         for root, dirs, files in os.walk(folder, topdown=True, followlinks=False):
             dirs[:] = [
                 name for name in dirs
-                if not (Path(root) / name).is_symlink()
+                if not os.path.islink(os.path.join(root, name))
             ]
             for name in files:
                 try:
-                    s = (Path(root) / name).lstat()
+                    s = os.lstat(os.path.join(root, name))
                     if stat.S_ISREG(s.st_mode):
                         total += s.st_size
                 except OSError:
@@ -156,7 +157,14 @@ def directory_bytes(folder: Path) -> int:
     return total
 
 
-def scan(home: Path, cache_file: Path) -> dict[str, Any]:
+def scan(home: Path, cache_file: Path, *,
+         selection: tuple[str, str] | None = None,
+         measure: bool = True) -> dict[str, Any]:
+    """Fresh global Steam metadata; optionally enumerate only one game's data.
+
+    Targeted results contain only the selected row and no disk statistics.
+    Never reuse a stale scan to authorize a save or cleanup operation.
+    """
     libraries, missing = discover_libraries(home)
     installed = manifests(libraries)
     active_shortcuts, older_shortcuts = collect_shortcuts(steam_roots(home))
@@ -192,15 +200,19 @@ def scan(home: Path, cache_file: Path) -> dict[str, Any]:
 
     items: list[dict[str, Any]] = []
     for steamapps in libraries:
+        if selection is not None and str(steamapps.parent) != selection[0]:
+            continue
         by_id: dict[str, dict[str, Any]] = {}
         for category, kind in (("compatdata", "prefix"), ("shadercache", "shader")):
             parent = steamapps / category
-            if not parent.is_dir():
+            if parent.is_symlink() or not parent.is_dir():
                 continue
             try:
                 with os.scandir(parent) as entries:
                     for entry in entries:
-                        if not entry.name.isdigit() or not entry.is_dir(follow_symlinks=False):
+                        if selection is not None and entry.name != selection[1]:
+                            continue
+                        if not entry.name.isascii() or not entry.name.isdigit() or len(entry.name) > 20 or not entry.is_dir(follow_symlinks=False):
                             continue
                         appid = entry.name
                         row = by_id.setdefault(appid, {
@@ -212,7 +224,7 @@ def scan(home: Path, cache_file: Path) -> dict[str, Any]:
                             "shader_bytes": 0,
                         })
                         row[kind + "_path"] = entry.path
-                        row[kind + "_bytes"] = directory_bytes(Path(entry.path))
+                        row[kind + "_bytes"] = directory_bytes(Path(entry.path)) if measure else 0
             except OSError:
                 continue
 
@@ -268,7 +280,7 @@ def scan(home: Path, cache_file: Path) -> dict[str, Any]:
 
     items.sort(key=lambda x: (-x["bytes"], x["name"].lower()))
     disks = []
-    for apps in libraries:
+    for apps in libraries if selection is None else []:
         try:
             usage = disk_usage(apps)
             disks.append({
@@ -280,7 +292,7 @@ def scan(home: Path, cache_file: Path) -> dict[str, Any]:
         except OSError:
             continue
     return {
-        "version": "0.8.0",
+        "version": VERSION,
         "scanned_at": datetime.now(timezone.utc).isoformat(),
         "libraries": [str(path.parent) for path in libraries],
         "disks": disks,

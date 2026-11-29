@@ -1,4 +1,4 @@
-"""GameSweep v0.6.0 Decky backend with guarded opt-in cleanup."""
+"""GameSweep Decky backend with guarded opt-in cleanup."""
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 import decky
 import sys
 sys.path.insert(0, str(Path(__file__).parent))
-from scanner import read_cache, scan, write_cache
+from scanner import VERSION, read_cache, scan, write_cache
 from cleanup import (CleanupError, preview_cleanup, execute_cleanup,
                      preview_all_cleanup, execute_all_cleanup)
 from saves import (SaveError, preview_saves, create_backup, list_backups,
@@ -24,7 +24,6 @@ from backup_locations import (FolderError, browser as browse_backup_dirs,
 from manual_saves import (ManualSaveError, browse_game_save_folders,
                           select_manual_save_folder, clear_manual_save_folder)
 
-VERSION = "0.8.2"
 REPO = "Viber85/game_sweeper"
 
 
@@ -81,14 +80,21 @@ def _github_update():
         if not isinstance(release, dict) or release.get("draft"):
             continue
         tag = release.get("tag_name", "")
+        if not isinstance(tag, str):
+            continue
         key = _version_key(tag)
         if not key or key <= _version_key(VERSION):
             continue
-        for asset in release.get("assets", []):
+        assets = release.get("assets")
+        if not isinstance(assets, list):
+            continue
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
             name = str(asset.get("name", ""))
             url = str(asset.get("browser_download_url", ""))
-            if name == "GameSweep-" + tag + ".zip" and url.startswith(
-                "https://github.com/" + REPO + "/releases/download/"
+            if name == "GameSweep-" + tag + ".zip" and url == (
+                "https://github.com/" + REPO + "/releases/download/" + tag + "/" + name
             ):
                 digest = str(asset.get("digest", ""))
                 sha256 = digest[7:] if re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest) else ""

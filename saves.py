@@ -61,7 +61,7 @@ def _load_rules(path: Path = RULES_FILE) -> dict[str, Any]:
 def _select_game(home: Path, cache_file: Path, library: str, appid: str) -> dict:
     if not isinstance(library, str) or not library or not isinstance(appid, str) or not APPID.fullmatch(appid):
         raise SaveError("Invalid game selection")
-    data = scan(home, cache_file)
+    data = scan(home, cache_file, selection=(library, appid), measure=False)
     if data["missing_libraries"]:
         raise SaveError("A Steam library is offline; save operations are blocked")
     if library not in data["libraries"]:
@@ -73,7 +73,7 @@ def _select_game(home: Path, cache_file: Path, library: str, appid: str) -> dict
         raise SaveError("This entry has no Proton prefix; native Linux saves are not yet supported")
     prefix = Path(match["prefix_path"])
     expected = Path(library) / "steamapps/compatdata" / appid
-    if prefix != expected or prefix.is_symlink() or not prefix.is_dir():
+    if prefix != expected or prefix.parent.is_symlink() or prefix.is_symlink() or not prefix.is_dir():
         raise SaveError("Prefix is unavailable or linked outside the Steam library")
     return match
 
@@ -396,7 +396,7 @@ def _restore_target(home: Path, cache_file: Path, metadata: dict) -> Path:
     library, appid = metadata.get("library"), metadata.get("appid")
     if not isinstance(library, str) or not isinstance(appid, str) or not APPID.fullmatch(appid):
         raise SaveError("Invalid original backup destination")
-    data = scan(home, cache_file)
+    data = scan(home, cache_file, selection=(library, appid), measure=False)
     if data["missing_libraries"] or library not in data["libraries"]:
         raise SaveError("Original Steam library is offline or not registered")
     base = Path(library) / "steamapps/compatdata"
