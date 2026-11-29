@@ -35,3 +35,15 @@ assert.equal(drawerNeighbor(noPrefix,"paths","up"),"cleanup");
 assert.equal(drawerNeighbor(["close","paths"],"cleanup","down"),"close");
 assert.equal(drawerNeighbor([],undefined,"down"),undefined);
 console.log("Drawer navigation tests passed");
+
+import {HOLD_MS,movedTooFar,toggleSelection} from "../src/selection.ts";
+assert.equal(HOLD_MS,500);
+assert.equal(movedTooFar(105,106,100,100),false);
+assert.equal(movedTooFar(100,113,100,100),true);
+assert.equal(movedTooFar(109,109,100,100),true);
+const first=new Set(["a"]);
+assert.deepEqual([...toggleSelection(first,"b",2)],["a","b"]);
+assert.deepEqual([...toggleSelection(first,"a",2)],[]);
+assert.deepEqual([...toggleSelection(first,"b",1)],["a"]);
+assert.deepEqual([...first],["a"]);
+console.log("Selection helpers passed");
