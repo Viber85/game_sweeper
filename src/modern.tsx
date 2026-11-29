@@ -20,6 +20,9 @@ import type {
   DirectoryBrowser, ManualSaveBrowser, UpdateInfo
 } from "./api";
 import { modernStyle } from "./modernStyles";
+import { GameArtwork } from "./GameArtwork";
+import { getArtworkSettings,setArtworkEnabled,setArtworkKey,clearArtworkCache,resetArtworkMemory } from "./artwork";
+import type { ArtworkSettings } from "./artwork";
 import { focusGameSweepFirstButton, useGameSweepGamepadFocus } from "./focus";
 
 type View = "overview" | "games" | "backups" | "settings";
@@ -68,7 +71,7 @@ function Source({value}:{value:GameType}){
   </span>;
 }
 
-const GameTable=memo(function GameTable({items,onOpen}:{items:Entry[];onOpen:(entry:Entry)=>void}){
+const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision}:{items:Entry[];onOpen:(entry:Entry)=>void;artEnabled:boolean;artRevision:number}){
   if(!items.length)return <div className="gm-empty">No games match these filters. Run a scan or change the filters.</div>;
   return <div className="gm-card gm-game-table">
     <div className="gm-table-head">
@@ -79,6 +82,7 @@ const GameTable=memo(function GameTable({items,onOpen}:{items:Entry[];onOpen:(en
       <ButtonItem layout="below" onClick={()=>onOpen(entry)}>
         <div className="gm-game-row-content">
           <div className="gm-game-cell">
+            <GameArtwork game={entry} enabled={artEnabled} revision={artRevision}/>
             <div style={{minWidth:0}}>
               <div className="gm-game-name">{entry.name}</div>
               <div className="gm-game-sub">
@@ -160,6 +164,12 @@ export function ModernGameSweep(){
   const [updateLoading,setUpdateLoading]=useState(false);
   const [returnDialog,setReturnDialog]=useState<Dialog>(null);
   const [visibleLimit,setVisibleLimit]=useState(60);
+  const [artSettings,setArtSettings]=useState<ArtworkSettings|null>(null);
+  const [artRevision,setArtRevision]=useState(0);
+  const [artKey,setArtKey]=useState("");
+  const [artBusy,setArtBusy]=useState(false);
+  const artBusyRef=useRef(false);
+  const artEnabled=artSettings?.ok===true&&artSettings.enabled===true;
 
   const onDirection=useGameSweepGamepadFocus(rootRef,dialog!==null);
   const lastGameKey=useRef("");
@@ -230,6 +240,18 @@ export function ModernGameSweep(){
   },[]);
 
   useEffect(()=>{void refresh();void loadBackups();void loadLocation();},[refresh,loadBackups,loadLocation]);
+  useEffect(()=>{let live=true;void getArtworkSettings().then(r=>{if(live)setArtSettings(r);}).catch(()=>{});return ()=>{live=false;};},[]);
+
+  async function changeArtwork(task:()=>Promise<ArtworkSettings>){
+    if(artBusyRef.current)return;
+    artBusyRef.current=true;setArtBusy(true);setError("");
+    try{
+      const r=await task();
+      if(!r.ok)throw new Error(r.error||"Artwork settings failed");
+      resetArtworkMemory();setArtSettings(r);setArtRevision(v=>v+1);setArtKey("");
+    }catch(e){setError(String(e));}
+    finally{artBusyRef.current=false;setArtBusy(false);}
+  }
 
   function navigate(page:View){
     setView(page);setEntry(null);setNotice("");setError("");setVisibleLimit(60);
@@ -248,6 +270,7 @@ export function ModernGameSweep(){
   }
 
   const all=scan?.entries||[];
+  const artworkEntries=useMemo(()=>new Map((scan?.entries||[]).map(e=>[e.library+"|"+e.id,e])),[scan]);
   const visible=useMemo(()=>{
     const query=search.toLowerCase();
     return (scan?.entries||[]).filter(item=>
@@ -442,7 +465,7 @@ export function ModernGameSweep(){
           <div>SteamOS Game Mode</div>
           <div>↑↓←→ Navigate · A Select</div>
           <div>B Back / Close</div>
-          <div>v0.8.3 test</div>
+          <div>v0.8.4 test</div>
         </div>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
@@ -496,7 +519,7 @@ export function ModernGameSweep(){
               <div><h2>Largest game data</h2><small>Biggest compatdata and shader cache folders</small></div>
               <Action onClick={()=>navigate("games")}>View all games <FaChevronRight/></Action>
             </div>
-            <GameTable items={topGames} onOpen={openEntry}/>
+            <GameTable items={topGames} onOpen={openEntry} artEnabled={artEnabled} artRevision={artRevision}/>
           </div>}
 
           {view==="games"&&<div>
@@ -507,7 +530,7 @@ export function ModernGameSweep(){
               <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={sort} rgOptions={[{data:"size",label:"Largest first"},{data:"name",label:"Name A–Z"},{data:"status",label:"Status"}]} onChange={o=>setSort(String(o.data))}/></div>
             </Focusable>
             <div className="gm-section-head"><div><h2>Scan results</h2><small>{visible.length} of {all.length} entries · select a game to open details</small></div></div>
-            <GameTable items={visibleGames} onOpen={openEntry}/>
+            <GameTable items={visibleGames} onOpen={openEntry} artEnabled={artEnabled} artRevision={artRevision}/>
             {visible.length>visibleLimit?<div className="gm-section-head">
               <span className="gm-smallnote">Showing {Math.min(visibleLimit,visible.length)} of {visible.length} entries</span>
               <Action onClick={()=>setVisibleLimit(v=>v+60)}>Show 60 more games</Action>
@@ -532,7 +555,8 @@ export function ModernGameSweep(){
             <div className="gm-card">
               {!snapshots.length?<div className="gm-empty">No save backups yet. Open Games, select a game and choose Backup Saves.</div>:
                 snapshots.map(s=><div className="gm-backup-row" key={s.id}>
-                  <div><strong>{s.name}</strong><small>AppID {s.appid} · {s.count} save files · {bytes(s.bytes)} · {new Date(s.created_at).toLocaleString()}</small>
+                  <GameArtwork game={artworkEntries.get(s.library+"|"+s.appid)||{id:s.appid,name:s.name,game_type:"unknown"}} enabled={artEnabled} revision={artRevision}/>
+                  <div className="gm-backup-info"><strong>{s.name}</strong><small>AppID {s.appid} · {s.count} save files · {bytes(s.bytes)} · {new Date(s.created_at).toLocaleString()}</small>
                     <small>{s.backup_folder||s.library}</small>
                   </div>
                   <Action onClick={()=>beginRestore(s.id)} disabled={loading}><FaUndo/> Restore</Action>
@@ -543,7 +567,7 @@ export function ModernGameSweep(){
           {view==="settings"&&<div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.3 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">GameSweep v0.8.4 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:
@@ -562,6 +586,20 @@ export function ModernGameSweep(){
             </div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
+                <div><div className="gm-card-title">Game artwork</div><div className="gm-note">Local Steam images, Steam CDN, optional SteamGridDB fallback.</div></div>
+                <Action disabled={artBusy||!artSettings?.ok} onClick={()=>void changeArtwork(()=>setArtworkEnabled(!artEnabled))}>{artEnabled?"Disable artwork":"Enable artwork"}</Action>
+              </div>
+              <div className="gm-setting-line"><span>Downloaded image cache · {bytes(artSettings?.cache_bytes||0)} (64 MB limit)</span>
+                <Action disabled={artBusy||!artSettings?.ok} onClick={()=>void changeArtwork(clearArtworkCache)}>Clear image cache</Action></div>
+              <div className="gm-note">SteamGridDB: {artSettings?.has_key?"API key configured":"No API key configured"}. Optional; non-Steam artwork uses exact game-title matching. Get a key at steamgriddb.com/profile/preferences/api.</div>
+              <div className="gm-native-control gm-art-key"><TextField bIsPassword={true} aria-label="SteamGridDB API key" placeholder="Enter SteamGridDB API key" value={artKey} onChange={e=>setArtKey(e.currentTarget.value)}/></div>
+              <div className="gm-setting-line">
+                <Action disabled={artBusy||!artKey.trim()||!artSettings?.ok} onClick={()=>void changeArtwork(()=>setArtworkKey(artKey.trim()))}>{artBusy?"Working…":"Verify and save key"}</Action>
+                <Action disabled={artBusy||!artSettings?.has_key} onClick={()=>void changeArtwork(()=>setArtworkKey(""))}>Remove key</Action>
+              </div>
+            </div>
+            <div className="gm-card gm-settings-card">
+              <div className="gm-setting-line">
                 <div><div className="gm-card-title">Classic interface</div><div className="gm-note">Return to the previous GameSweep UI if this test layout causes issues</div></div>
                 <Action onClick={()=>Navigation.Navigate("/gamesweep-classic")}>Open classic UI</Action>
               </div>
@@ -574,6 +612,7 @@ export function ModernGameSweep(){
             <div className="gm-drawer-body">
               <div className="gm-drawer-top"><span>Game details</span>
                 <Action onClick={()=>setEntry(null)}><FaArrowLeft/> Close</Action></div>
+              <GameArtwork game={entry} kind="hero" enabled={artEnabled} revision={artRevision}/>
               <h2>{entry.name}</h2>
               <div className="gm-drawer-meta"><Source value={entry.game_type}/><span aria-hidden="true">·</span><Badge entry={entry}/></div>
               <div className="gm-drawer-section"><h3>Storage breakdown</h3>

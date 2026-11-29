@@ -1,4 +1,8 @@
-# GameSweep v0.8.3
+# GameSweep v0.8.4
+
+## v0.8.4 — Game artwork
+
+Horizontal game images in Overview, Games and Save Backups, plus a hero in Game Details. Local Steam custom artwork and librarycache take priority, followed by Steam CDN for known Steam titles and optional SteamGridDB exact-title fallback. Settings include artwork on/off, API key verification/removal and clearing the bounded 64 MiB image cache. Requests run only for visible artwork, with at most three simultaneous lookups; the scanner and cleanup are independent. Steam artwork files are never modified. Game Mode image rendering and controller navigation require device testing.
 
 ## v0.8.3 — focused scanning and render efficiency
 
@@ -48,7 +52,7 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 ## Installation
 
 1. Install Decky Loader on SteamOS.
-2. Download **GameSweep-v0.8.3.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
+2. Download **GameSweep-v0.8.4.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
 3. In Decky developer settings, select **Install Plugin from ZIP File** and choose the downloaded release ZIP.
 4. Select GameSweep in the Decky menu; it automatically enters fullscreen.
 5. Open **Settings → Check for updates** to check GitHub Releases for future versions.

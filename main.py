@@ -15,6 +15,7 @@ import decky
 import sys
 sys.path.insert(0, str(Path(__file__).parent))
 from scanner import VERSION, read_cache, scan, write_cache
+from artwork import Artwork
 from cleanup import (CleanupError, preview_cleanup, execute_cleanup,
                      preview_all_cleanup, execute_all_cleanup)
 from saves import (SaveError, preview_saves, create_backup, list_backups,
@@ -122,9 +123,45 @@ class Plugin:
         self.home = Path(decky.DECKY_USER_HOME)
         self.cache_path = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "known_titles.json"
         self.lock = asyncio.Lock()
+        self.artwork = Artwork(self.home, self.cache_path.parent)
+        self.artwork_slots = asyncio.Semaphore(3)
         self.pending_deletions = {}
         self.pending_restores = {}
         decky.logger.info("GameSweep %s ready (guarded cleanup)", VERSION)
+
+    async def game_artwork(self, appid: str, title: str, game_type: str, kind: str):
+        # Separate semaphore: artwork cannot hold the cleanup/scan lock.
+        async with self.artwork_slots:
+            try:
+                return await asyncio.to_thread(self.artwork.get, appid, title, game_type, kind)
+            except (OSError, ValueError, RuntimeError, TypeError):
+                return {"url": None}
+
+    async def artwork_settings(self):
+        try:
+            return await asyncio.to_thread(self.artwork.status)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "Artwork settings unavailable"}
+
+    async def set_artwork_enabled(self, enabled: bool):
+        try:
+            return await asyncio.to_thread(self.artwork.set_enabled, enabled)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "Could not save artwork settings"}
+
+    async def set_artwork_key(self, key: str):
+        try:
+            if not isinstance(key, str):
+                raise ValueError("Invalid key")
+            return await asyncio.to_thread(self.artwork.set_key, key.strip())
+        except (OSError, ValueError, TypeError, RuntimeError):
+            return {"ok": False, "error": "SteamGridDB key could not be verified or saved. Check the key and network."}
+
+    async def clear_artwork_cache(self):
+        try:
+            return await asyncio.to_thread(self.artwork.clear)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "Could not clear artwork cache"}
 
     async def scan_storage(self):
         async with self.lock:

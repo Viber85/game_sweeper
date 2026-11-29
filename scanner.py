@@ -18,7 +18,7 @@ from shortcuts import collect_shortcuts
 
 VALUE = re.compile(r'"([^"\\]+)"\s+"((?:\\.|[^"\\])*)"')
 MAX_CACHE_ENTRIES = 30000
-VERSION = "0.8.3"
+VERSION = "0.8.4"
 
 
 def vdf_pairs(text: str):
