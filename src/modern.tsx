@@ -1,4 +1,4 @@
-import { ButtonItem, Focusable, Navigation, Router } from "@decky/ui";
+import { ButtonItem, Dropdown, TextField, Focusable, Navigation, Router } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import {
@@ -75,7 +75,7 @@ function GameTable({items,onOpen}:{items:Entry[];onOpen:(entry:Entry)=>void}){
       <span>Game / storage</span><span>AppID</span><span className="gm-col-status">Status</span>
       <span style={{textAlign:"right"}}>Size</span><span/>
     </div>
-    {items.map(entry=><div className="gm-game-row-wrap" key={entry.library+"|"+entry.id}>
+    {items.map(entry=><div className="gm-game-row-wrap" data-game-key={entry.library+"|"+entry.id} key={entry.library+"|"+entry.id}>
       <ButtonItem layout="below" onClick={()=>onOpen(entry)}>
         <div className="gm-game-row-content">
           <div className="gm-game-cell">
@@ -107,20 +107,22 @@ function Metric({title,value,note,accent=false}:{
 }
 
 function ConfirmCheck({value,onChange,children}:{value:boolean;onChange:(v:boolean)=>void;children:ReactNode}){
-  return <label className="gm-check">
-    <input type="checkbox" checked={value} onChange={e=>onChange(e.currentTarget.checked)}/>
-    <span>{children}</span>
-  </label>;
+  return <div className="gm-check gm-choice">
+    <ButtonItem layout="below" onClick={()=>onChange(!value)}>
+      <span className="gm-choice-mark" aria-hidden="true">{value?"☑":"☐"}</span>
+      <span>{children}</span><span className="gm-sr-only">{value?"Checked":"Not checked"}</span>
+    </ButtonItem>
+  </div>;
 }
 
 function Modal({children,onCancel,title}:{children:ReactNode;onCancel:()=>void;title:string}){
   return <div className="gm-modal-backdrop">
-    <div className="gs-modal gm-modal" role="dialog" aria-modal="true" aria-label={title}>
+    <Focusable className="gs-modal gm-modal" flow-children="column" role="dialog" aria-modal="true" aria-label={title}>
       <h2>{title}</h2>{children}
       <div className="gm-modal-actions">
         <Action onClick={onCancel}>Cancel / Back</Action>
       </div>
-    </div>
+    </Focusable>
   </div>;
 }
 
@@ -157,7 +159,9 @@ export function ModernGameSweep(){
   const [returnDialog,setReturnDialog]=useState<Dialog>(null);
   const [visibleLimit,setVisibleLimit]=useState(60);
 
-  useGameSweepGamepadFocus(rootRef,dialog!==null);
+  const onDirection=useGameSweepGamepadFocus(rootRef,dialog!==null);
+  const lastGameKey=useRef("");
+  const hadOverlay=useRef(false);
 
   useEffect(()=>{
     const t=window.setTimeout(()=>{
@@ -167,12 +171,32 @@ export function ModernGameSweep(){
   },[]);
 
   useEffect(()=>{
-    if(!dialog)return;
-    const t=window.setTimeout(()=>{
-      if(rootRef.current)focusGameSweepFirstButton(rootRef.current,".gs-modal .DialogButton");
-    },90);
-    return ()=>window.clearTimeout(t);
-  },[dialog?.kind]);
+    const root=rootRef.current;if(!root)return;
+    const open=!!dialog||!!entry;
+    if(!open&&!hadOverlay.current)return;
+    hadOverlay.current=open;
+    let timer=0;
+    const attempt=(remaining:number)=>{
+      if(!root.isConnected)return;
+      let moved=false;
+      if(dialog)moved=focusGameSweepFirstButton(root,".gs-modal .DialogButton");
+      else if(entry)moved=focusGameSweepFirstButton(root,".gm-drawer .DialogButton");
+      else{
+        const row=Array.from(root.querySelectorAll<HTMLElement>("[data-game-key]"))
+          .find(el=>el.dataset.gameKey===lastGameKey.current);
+        moved=row?focusGameSweepFirstButton(row,".DialogButton"):
+          focusGameSweepFirstButton(root,".gs-nav .gs-active .DialogButton");
+      }
+      if(!moved&&remaining>0)timer=window.setTimeout(()=>attempt(remaining-1),100);
+    };
+    timer=window.setTimeout(()=>attempt(3),90);
+    return ()=>window.clearTimeout(timer);
+  },[dialog?.kind,entry?.id,entry?.library]);
+
+  function openEntry(item:Entry){
+    lastGameKey.current=item.library+"|"+item.id;
+    setEntry(item);
+  }
 
   const refresh=useCallback(async()=>{
     setScanning(true);setError("");
@@ -388,30 +412,30 @@ export function ModernGameSweep(){
     void handleRun(async()=>{await requestDeckyUpdate(update);});
   }
 
-  return <Focusable onCancelButton={back} style={{width:"100%",height:"100%",minHeight:0}}>
+  return <Focusable onCancelButton={back} onGamepadDirection={onDirection} flow-children="row" style={{width:"100%",height:"100%",minHeight:0}}>
     <div ref={rootRef} className="gm-shell">
       <style>{modernStyle}</style>
       <aside className="gm-rail">
         <div className="gm-brand"><span className="gm-logo"><FaBroom/></span>
           <div><strong>GameSweep</strong><small>Storage manager</small></div>
         </div>
-        <nav className="gs-nav gm-nav">
+        <Focusable className="gs-nav gm-nav" flow-children="column" role="navigation">
           {SECTIONS.map(section=><div className={"gm-nav-item"+(view===section.id?" active gs-active":"")} key={section.id}>
             <ButtonItem layout="below" onClick={()=>navigate(section.id)}>
               {section.icon}<span>{section.label}</span>
               {section.id==="games"&&all.length>0?<small className="gm-nav-count">{all.length}</small>:null}
             </ButtonItem>
           </div>)}
-        </nav>
+        </Focusable>
         <div className="gm-rail-footer">
           <div>SteamOS Game Mode</div>
           <div>↑↓←→ Navigate · A Select</div>
           <div>B Back / Close</div>
-          <div>v0.8.1 test</div>
+          <div>v0.8.2 test</div>
         </div>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
-        <div className="gm-inner">
+        <Focusable className="gm-inner" flow-children="column">
           <header className="gm-header">
             <div>
               <h1>{view==="overview"?"Storage overview":view==="games"?"Games":view==="backups"?"Save backups":"Settings"}</h1>
@@ -430,11 +454,10 @@ export function ModernGameSweep(){
               <div className="gm-card gm-storage">
                 <div className="gm-storage-head">
                   <div><div className="gm-card-title">Disk usage</div></div>
-                  <select className="gm-select" aria-label="Storage drive" value={disk==="all"?"all":disk}
-                    onChange={e=>setDisk(e.currentTarget.value)}>
-                    <option value="all">Primary drive</option>
-                    {disks.map((d,i)=><option key={d.library} value={d.library}>Drive {i+1} · {d.library.split("/").pop()}</option>)}
-                  </select>
+                  <div className="gm-native-control gm-select" aria-label="Storage drive">
+                    <Dropdown selectedOption={disk} rgOptions={[{data:"all",label:"Primary drive"},...disks.map((d,i)=>({data:d.library,label:"Drive "+(i+1)+" · "+d.library.split("/").pop()}))]}
+                      onChange={option=>setDisk(String(option.data))}/>
+                  </div>
                 </div>
                 <div className="gm-donut-line">
                   <div className="gm-donut" style={{"--fill":`${usedPct}%`} as CSSProperties}>
@@ -462,26 +485,18 @@ export function ModernGameSweep(){
               <div><h2>Largest game data</h2><small>Biggest compatdata and shader cache folders</small></div>
               <Action onClick={()=>navigate("games")}>View all games <FaChevronRight/></Action>
             </div>
-            <GameTable items={topGames} onOpen={setEntry}/>
+            <GameTable items={topGames} onOpen={openEntry}/>
           </div>}
 
           {view==="games"&&<div>
-            <div className="gm-filters">
-              <input className="gm-search" aria-label="Search games" placeholder="Search game title or AppID…"
-                value={search} onChange={e=>setSearch(e.currentTarget.value)}/>
-              <select className="gm-filter-select" aria-label="Filter status" value={status} onChange={e=>setStatus(e.currentTarget.value as Status|"all")}>
-                <option value="all">All statuses</option><option value="installed">Registered</option>
-                <option value="candidate">Potential leftovers</option><option value="review">Needs review</option>
-              </select>
-              <select className="gm-filter-select" aria-label="Filter source" value={source} onChange={e=>setSource(e.currentTarget.value as GameType|"all")}>
-                <option value="all">All sources</option><option value="steam">Steam</option><option value="non_steam">Non-Steam</option><option value="unknown">Unknown source</option>
-              </select>
-              <select className="gm-filter-select" aria-label="Sort games" value={sort} onChange={e=>setSort(e.currentTarget.value)}>
-                <option value="size">Largest first</option><option value="name">Name A–Z</option><option value="status">Status</option>
-              </select>
-            </div>
+            <Focusable className="gm-filters" flow-children="row">
+              <div className="gm-native-control gm-search"><TextField aria-label="Search games" placeholder="Search game title or AppID…" value={search} onChange={e=>setSearch(e.currentTarget.value)}/></div>
+              <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={status} rgOptions={[{data:"all",label:"All statuses"},{data:"installed",label:"Registered"},{data:"candidate",label:"Potential leftovers"},{data:"review",label:"Needs review"}]} onChange={o=>setStatus(o.data as Status|"all")}/></div>
+              <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={source} rgOptions={[{data:"all",label:"All sources"},{data:"steam",label:"Steam"},{data:"non_steam",label:"Non-Steam"},{data:"unknown",label:"Unknown source"}]} onChange={o=>setSource(o.data as GameType|"all")}/></div>
+              <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={sort} rgOptions={[{data:"size",label:"Largest first"},{data:"name",label:"Name A–Z"},{data:"status",label:"Status"}]} onChange={o=>setSort(String(o.data))}/></div>
+            </Focusable>
             <div className="gm-section-head"><div><h2>Scan results</h2><small>{visible.length} of {all.length} entries · select a game to open details</small></div></div>
-            <GameTable items={visible.slice(0,visibleLimit)} onOpen={setEntry}/>
+            <GameTable items={visible.slice(0,visibleLimit)} onOpen={openEntry}/>
             {visible.length>visibleLimit?<div className="gm-section-head">
               <span className="gm-smallnote">Showing {Math.min(visibleLimit,visible.length)} of {visible.length} entries</span>
               <Action onClick={()=>setVisibleLimit(v=>v+60)}>Show 60 more games</Action>
@@ -517,7 +532,7 @@ export function ModernGameSweep(){
           {view==="settings"&&<div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.1 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">GameSweep v0.8.2 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:
@@ -542,9 +557,9 @@ export function ModernGameSweep(){
             </div>
           </div>}
 
-        </div>
+        </Focusable>
         {entry&&!dialog?<><div className="gm-scrim" onClick={()=>setEntry(null)}/>
-          <aside className="gm-drawer">
+          <Focusable className="gm-drawer" flow-children="column" role="dialog" aria-label="Game details">
             <div className="gm-drawer-body">
               <div className="gm-drawer-top"><span>Game details</span>
                 <Action onClick={()=>setEntry(null)}><FaArrowLeft/> Close</Action></div>
@@ -578,7 +593,7 @@ export function ModernGameSweep(){
                 </div>
               </div>
             </div>
-          </aside>
+          </Focusable>
         </>:null}
         {dialog?<Modal title={
           dialog.kind==="cleanupChoice"?"Clean up game data":
@@ -596,9 +611,11 @@ export function ModernGameSweep(){
               ["prefix","Proton prefix / compatdata",dialog.entry.prefix_path],
               ["shader","Shader cache",dialog.entry.shader_path],
               ["all","Both prefix and shader cache",dialog.entry.prefix_path&&dialog.entry.shader_path]
-            ] as Array<[CleanupKind,string,string]>).map(([kind,label,present])=><div className="gm-modal-option" key={kind}>
-              <input type="radio" name="cleanup-kind" checked={choice===kind} disabled={!present} onChange={()=>setChoice(kind)}/>
-              <label onClick={()=>{if(present)setChoice(kind);}}>{label}</label>
+            ] as Array<[CleanupKind,string,string]>).map(([kind,label,present])=><div className="gm-modal-option gm-choice" key={kind}>
+              <ButtonItem layout="below" disabled={!present||busy} onClick={()=>setChoice(kind)}>
+                <span className="gm-choice-mark" aria-hidden="true">{choice===kind?"◉":"○"}</span>
+                <span>{label}</span><span className="gm-sr-only">{choice===kind?"Selected":""}</span>
+              </ButtonItem>
             </div>)}
             <div className="gm-modal-warning">Deleting compatdata may erase local saves and settings. Close the game first.</div>
             <div className="gm-modal-actions">

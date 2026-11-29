@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import { directionalIndex } from "../src/focusGeometry.ts";
+const rect=(x,y,w=100,h=40)=>({left:x,right:x+w,top:y,bottom:y+h});
+const grid=[rect(0,0),rect(120,0),rect(0,60),rect(120,60),rect(0,120)];
+assert.equal(directionalIndex(grid,0,"right"),1);
+assert.equal(directionalIndex(grid,1,"left"),0);
+assert.equal(directionalIndex(grid,0,"down"),2);
+assert.equal(directionalIndex(grid,3,"up"),1);
+assert.equal(directionalIndex(grid,1,"right"),-1);
+assert.equal(directionalIndex(grid,4,"right"),-1);
+assert.equal(directionalIndex(grid,4,"up"),2);
+assert.equal(directionalIndex([rect(0,0),rect(0,100),rect(110,60)],0,"down"),1);
+console.log("Directional geometry tests passed");

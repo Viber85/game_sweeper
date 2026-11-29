@@ -33,6 +33,8 @@ jobs:
           test -s SAVE-RULES-LICENSE
       - name: Test scanner
         run: python -m unittest discover -s tests -v
+      - name: Test directional navigation geometry
+        run: node --experimental-strip-types tests/focus-navigation.mjs
       - name: Typecheck frontend
         run: npm run typecheck
       - name: Build Decky frontend
