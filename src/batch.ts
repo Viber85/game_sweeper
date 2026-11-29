@@ -1,0 +1,13 @@
+import {callable} from "@decky/api";
+import type {CleanupKind,Entry} from "./api";
+export const MAX_BATCH=100;
+export type BatchSelection={library:string;appid:string};
+export type BatchRow=BatchSelection&{name:string;bytes:number;prefix_bytes:number;shader_bytes:number;status:string;ready:boolean;reason?:string};
+export type BatchPreview={ok:boolean;token?:string;rows?:BatchRow[];installed?:boolean;backup?:boolean;kind?:CleanupKind;error?:string};
+export type BatchResult=BatchSelection&{name:string;bytes:number;state:"completed"|"skipped"|"failed"|"stopped";reason?:string;backup_id?:string};
+export const prepareBatch=callable<[BatchSelection[],CleanupKind,boolean,boolean],BatchPreview>("prepare_batch_cleanup");
+export const batchStep=callable<[string,number,string],{ok:boolean;row?:BatchResult;error?:string}>("batch_cleanup_step");
+export const cancelBatch=callable<[string],{ok:boolean}>("cancel_batch_cleanup");
+export const gameKey=(e:Entry)=>e.library+"|"+e.id;
+export const eligible=(e:Entry,installed:boolean)=>e.status==="candidate"||(installed&&e.status==="installed");
+export const selectedBytes=(e:Entry,kind:CleanupKind)=>(kind!=="shader"?e.prefix_bytes:0)+(kind!=="prefix"?e.shader_bytes:0);

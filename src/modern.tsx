@@ -1,4 +1,4 @@
-import { ButtonItem, Dropdown, TextField, Focusable, Navigation, Router } from "@decky/ui";
+import { ButtonItem, Dropdown, TextField, Focusable, Navigation, Router, GamepadButton } from "@decky/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import {
@@ -25,6 +25,8 @@ import { getArtworkSettings,setArtworkEnabled,setArtworkKey,clearArtworkCache,re
 import type { ArtworkSettings } from "./artwork";
 import { focusGameSweepFirstButton, useGameSweepGamepadFocus } from "./focus";
 import type { DrawerAction } from "./focusGeometry";
+import {MAX_BATCH,gameKey,eligible,selectedBytes,prepareBatch,batchStep,cancelBatch} from "./batch";
+import type {BatchPreview,BatchResult} from "./batch";
 
 type View = "overview" | "games" | "backups" | "settings";
 type Dialog =
@@ -35,6 +37,9 @@ type Dialog =
   | { kind: "restoreConfirm"; preview: RestorePreview }
   | { kind: "storagePicker"; browser: DirectoryBrowser }
   | { kind: "savePicker"; entry: Entry; browser: ManualSaveBrowser }
+  | { kind: "batchReview"; preview: BatchPreview }
+  | { kind: "batchProgress"; preview: BatchPreview }
+  | { kind: "batchReport"; preview: BatchPreview }
   | null;
 
 const SECTIONS: Array<{id:View;label:string;icon:ReactNode}> = [
@@ -72,17 +77,18 @@ function Source({value}:{value:GameType}){
   </span>;
 }
 
-const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision}:{items:Entry[];onOpen:(entry:Entry)=>void;artEnabled:boolean;artRevision:number}){
+const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision,selected,includeInstalled=false}:{items:Entry[];onOpen:(entry:Entry)=>void;artEnabled:boolean;artRevision:number;selected?:ReadonlySet<string>;includeInstalled?:boolean}){
   if(!items.length)return <div className="gm-empty">No games match these filters. Run a scan or change the filters.</div>;
   return <div className="gm-card gm-game-table">
     <div className="gm-table-head">
       <span>Game / storage</span><span>AppID</span><span className="gm-col-status">Status</span>
       <span style={{textAlign:"right"}}>Size</span><span/>
     </div>
-    {items.map(entry=><div className="gm-game-row-wrap" data-game-key={entry.library+"|"+entry.id} key={entry.library+"|"+entry.id}>
-      <ButtonItem layout="below" onClick={()=>onOpen(entry)}>
+    {items.map(entry=><div className={"gm-game-row-wrap"+(selected?.has(gameKey(entry))?" gm-batch-selected":"")} data-game-key={gameKey(entry)} key={gameKey(entry)}>
+      <ButtonItem layout="below" disabled={!!selected&&!eligible(entry,includeInstalled)} onClick={()=>onOpen(entry)}>
         <div className="gm-game-row-content">
           <div className="gm-game-cell">
+            {selected?<span className="gm-batch-mark" aria-hidden="true">{selected.has(gameKey(entry))?"☑":"☐"}</span>:null}
             <GameArtwork game={entry} enabled={artEnabled} revision={artRevision}/>
             <div style={{minWidth:0}}>
               <div className="gm-game-name">{entry.name}</div>
@@ -95,7 +101,7 @@ const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision}:{i
           <span className="gm-table-id">{entry.id}</span>
           <span className="gm-col-status"><Badge entry={entry}/></span>
           <span className="gm-table-size">{bytes(entry.bytes)}</span>
-          <FaChevronRight className="gm-game-chevron"/>
+          {selected?<span className="gm-sr-only">{selected.has(gameKey(entry))?"Selected":"Not selected"}</span>:<FaChevronRight className="gm-game-chevron"/>}
         </div>
       </ButtonItem>
     </div>)}
@@ -120,12 +126,12 @@ function ConfirmCheck({value,onChange,children}:{value:boolean;onChange:(v:boole
   </div>;
 }
 
-function Modal({children,onCancel,title}:{children:ReactNode;onCancel:()=>void;title:string}){
+function Modal({children,onCancel,title,closeLabel="Cancel / Back",closeDisabled=false}:{children:ReactNode;onCancel:()=>void;title:string;closeLabel?:string;closeDisabled?:boolean}){
   return <div className="gm-modal-backdrop">
     <Focusable className="gs-modal gm-modal" flow-children="column" role="dialog" aria-modal="true" aria-label={title}>
       <h2>{title}</h2>{children}
       <div className="gm-modal-actions">
-        <Action onClick={onCancel}>Cancel / Back</Action>
+        <Action onClick={onCancel} disabled={closeDisabled}>{closeLabel}</Action>
       </div>
     </Focusable>
   </div>;
@@ -166,6 +172,18 @@ export function ModernGameSweep(){
   const [updateLoading,setUpdateLoading]=useState(false);
   const [returnDialog,setReturnDialog]=useState<Dialog>(null);
   const [visibleLimit,setVisibleLimit]=useState(60);
+  const [selectMode,setSelectMode]=useState(false);
+  const [selected,setSelected]=useState<Set<string>>(new Set());
+  const [includeInstalled,setIncludeInstalled]=useState(false);
+  const [batchKind,setBatchKind]=useState<CleanupKind>("all");
+  const [batchBackup,setBatchBackup]=useState(true);
+  const [batchResults,setBatchResults]=useState<BatchResult[]>([]);
+  const [batchCurrent,setBatchCurrent]=useState("");
+  const [batchStopping,setBatchStopping]=useState(false);
+  const batchStop=useRef(false);
+  const batchRunning=useRef(false);
+  const batchMounted=useRef(true);
+  useEffect(()=>{batchMounted.current=true;return ()=>{batchMounted.current=false;batchStop.current=true;};},[]);
   const [artSettings,setArtSettings]=useState<ArtworkSettings|null>(null);
   const [artRevision,setArtRevision]=useState(0);
   const [artKey,setArtKey]=useState("");
@@ -256,18 +274,23 @@ export function ModernGameSweep(){
   }
 
   function navigate(page:View){
+    if(busyRef.current)return;
+    if(page!=="games"){setSelectMode(false);setSelected(new Set());setIncludeInstalled(false);}
     setView(page);setEntry(null);setNotice("");setError("");setVisibleLimit(60);
     mainRef.current?.scrollTo({top:0,behavior:"auto"});
     if(page==="backups"){void loadBackups();void loadLocation();}
   }
 
   function back(){
+    if(batchRunning.current){batchStop.current=true;setBatchStopping(true);return;}
     if(busyRef.current)return;
     if(dialog){
+      if(dialog.kind==="batchReview"&&dialog.preview.token)void cancelBatch(dialog.preview.token).catch(()=>{});
       setDialog(dialog.kind==="storagePicker"&&returnDialog?returnDialog:null);
       setReturnDialog(null);setError("");return;
     }
     if(entry){setEntry(null);return;}
+    if(selectMode){setSelectMode(false);setSelected(new Set());setIncludeInstalled(false);return;}
     leave();
   }
 
@@ -283,6 +306,78 @@ export function ModernGameSweep(){
     ).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="status"?a.status.localeCompare(b.status):b.bytes-a.bytes);
   },[scan,disk,status,source,search,sort]);
   const visibleGames=useMemo(()=>visible.slice(0,visibleLimit),[visible,visibleLimit]);
+  const selectedGames=useMemo(()=>(scan?.entries||[]).filter(e=>selected.has(gameKey(e))&&eligible(e,includeInstalled)),[scan,selected,includeInstalled]);
+  const batchTotal=selectedGames.reduce((sum,e)=>sum+selectedBytes(e,batchKind),0);
+  function toggleGame(e:Entry){
+    if(!eligible(e,includeInstalled)||busyRef.current)return;
+    lastGameKey.current=gameKey(e);
+    setSelected(old=>{
+      const next=new Set(old),key=gameKey(e);
+      if(next.has(key))next.delete(key);
+      else if(next.size<MAX_BATCH)next.add(key);
+      return next;
+    });
+  }
+  function selectLeftovers(){
+    if(busyRef.current)return;
+    setSelected(old=>{
+      const next=new Set(old);
+      for(const e of visible){
+        if(next.size>=MAX_BATCH)break;
+        if(e.status==="candidate")next.add(gameKey(e));
+      }
+      return next;
+    });
+  }
+  function toggleInstalled(){
+    if(includeInstalled)setSelected(old=>new Set([...old].filter(key=>artworkEntries.get(key)?.status==="candidate")));
+    setIncludeInstalled(v=>!v);
+  }
+  function reviewBatch(){
+    if(!selectedGames.length||scan?.missing_libraries?.length)return;
+    void handleRun(async()=>{
+      const p=await prepareBatch(selectedGames.map(e=>({library:e.library,appid:e.id})),batchKind,includeInstalled,batchBackup&&batchKind!=="shader");
+      if(!p.ok||!p.token)throw new Error(p.error||"Batch review failed");
+      setAck(false);setInstalledAck(false);setDialog({kind:"batchReview",preview:p});
+    });
+  }
+  async function runBatch(p:BatchPreview){
+    if(!p.token||busyRef.current||scanningRef.current||!ack||(p.installed&&!installedAck))return;
+    const ready=(p.rows||[]).filter(r=>r.ready);
+    if(!ready.length)return;
+    const token=p.token;
+    const results:BatchResult[]=(p.rows||[]).filter(r=>!r.ready).map(r=>({...r,bytes:0,state:"skipped"}));
+    const confirmation=p.installed?"PERMANENT_BATCH_DELETE_INSTALLED":"PERMANENT_BATCH_DELETE";
+    batchRunning.current=true;batchStop.current=false;busyRef.current=true;setBusy(true);
+    setBatchStopping(false);setBatchResults([...results]);setDialog({kind:"batchProgress",preview:p});setError("");
+    try{
+      for(let i=0;i<ready.length;i++){
+        const row=ready[i];
+        if(batchStop.current||!batchMounted.current){
+          results.push({...row,bytes:0,state:"stopped",reason:"Not started"});
+          continue;
+        }
+        setBatchCurrent(row.name);
+        try{
+          const reply=await batchStep(token,i,confirmation);
+          if(!reply.ok||!reply.row)throw new Error(reply.error||"Batch step failed");
+          results.push(reply.row);
+        }catch(e){
+          results.push({...row,bytes:0,state:"failed",reason:"Outcome uncertain: "+String(e)+"; rescan before retrying."});
+          batchStop.current=true;
+        }
+        if(batchMounted.current)setBatchResults([...results]);
+      }
+    }finally{
+      await cancelBatch(token).catch(()=>{});
+      batchRunning.current=false;busyRef.current=false;
+      if(batchMounted.current){
+        setBusy(false);setBatchCurrent("");setBatchResults([...results]);setDialog({kind:"batchReport",preview:p});
+        setSelected(new Set());setSelectMode(false);setIncludeInstalled(false);
+        void refresh();void loadBackups();
+      }
+    }
+  }
   // The backend already orders rows by descending byte count.
   const topGames=useMemo(()=>(scan?.entries||[]).slice(0,5),[scan]);
   const disks=scan?.disks||[];
@@ -448,10 +543,23 @@ export function ModernGameSweep(){
     void handleRun(async()=>{await requestDeckyUpdate(update);});
   }
 
-  return <Focusable onCancelButton={back} onGamepadDirection={onDirection} flow-children="row" style={{width:"100%",height:"100%",minHeight:0}}>
+  function batchShortcut(event:CustomEvent<{button?:number;is_repeat?:boolean}>){
+    if(!selectMode||view!=="games"||dialog||entry||loading||event.detail?.is_repeat)return;
+    const target=event.target;
+    if(!(target instanceof Element)||!rootRef.current?.contains(target)||target.closest("input,textarea,[contenteditable=true]"))return;
+    switch(event.detail?.button){
+      case GamepadButton.SECONDARY:selectLeftovers();break;
+      case GamepadButton.OPTIONS:setSelected(new Set());break;
+      case GamepadButton.START:reviewBatch();break;
+      default:return;
+    }
+    event.preventDefault();event.stopPropagation();
+  }
+
+  return <Focusable onCancelButton={back} onButtonDown={batchShortcut} onGamepadDirection={onDirection} flow-children="row" style={{width:"100%",height:"100%",minHeight:0}}>
     <div ref={rootRef} className="gm-shell">
       <style>{modernStyle}</style>
-      <aside className="gm-rail" inert={!!entry&&!dialog} aria-hidden={!!entry&&!dialog?true:undefined}>
+      <aside className="gm-rail" inert={!!entry||!!dialog} aria-hidden={entry||dialog?true:undefined}>
         <div className="gm-brand"><span className="gm-logo"><FaBroom/></span>
           <div><strong>GameSweep</strong><small>Storage manager</small></div>
         </div>
@@ -467,11 +575,11 @@ export function ModernGameSweep(){
           <div>SteamOS Game Mode</div>
           <div>↑↓←→ Navigate · A Select</div>
           <div>B Back / Close</div>
-          <div>v0.8.5 test</div>
+          <div>v0.8.6 test</div>
         </div>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
-        <div inert={!!entry&&!dialog} aria-hidden={!!entry&&!dialog?true:undefined}>
+        <div inert={!!entry||!!dialog} aria-hidden={entry||dialog?true:undefined}>
         <Focusable className="gm-inner" flow-children="column">
           <header className="gm-header">
             <div>
@@ -532,8 +640,24 @@ export function ModernGameSweep(){
               <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={source} rgOptions={[{data:"all",label:"All sources"},{data:"steam",label:"Steam"},{data:"non_steam",label:"Non-Steam"},{data:"unknown",label:"Unknown source"}]} onChange={o=>setSource(o.data as GameType|"all")}/></div>
               <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={sort} rgOptions={[{data:"size",label:"Largest first"},{data:"name",label:"Name A–Z"},{data:"status",label:"Status"}]} onChange={o=>setSort(String(o.data))}/></div>
             </Focusable>
-            <div className="gm-section-head"><div><h2>Scan results</h2><small>{visible.length} of {all.length} entries · select a game to open details</small></div></div>
-            <GameTable items={visibleGames} onOpen={openEntry} artEnabled={artEnabled} artRevision={artRevision}/>
+            <div className="gm-section-head"><div><h2>Scan results</h2><small>{visible.length} of {all.length} entries · {selectMode?"A toggles selection":"select a game to open details"}</small></div>
+              <Action disabled={loading} onClick={()=>{setSelectMode(v=>!v);setSelected(new Set());setIncludeInstalled(false);setBatchBackup(true);}}>{selectMode?"Exit selection":"Select games"}</Action>
+            </div>
+            {selectMode?<div className="gm-batch-panel">
+              <Focusable className="gm-batch-toolbar" flow-children="row">
+                <Action onClick={selectLeftovers} disabled={loading}>Select filtered leftovers</Action>
+                <Action onClick={()=>setSelected(new Set())} disabled={loading}>Deselect all</Action>
+                <Action onClick={toggleInstalled} disabled={loading}>{includeInstalled?"Exclude registered":"Include registered"}</Action>
+              </Focusable>
+              <div className="gm-note">Select up to {MAX_BATCH} games. Selections persist across filters. Needs review entries require individual cleanup.</div>
+              <div className="gm-native-control gm-batch-kind"><Dropdown selectedOption={batchKind} rgOptions={[{data:"all",label:"Compatdata + shader cache"},{data:"prefix",label:"Compatdata only"},{data:"shader",label:"Shader cache only"}]} onChange={o=>setBatchKind(o.data as CleanupKind)}/></div>
+              {batchKind!=="shader"?<ConfirmCheck value={batchBackup} onChange={setBatchBackup}>Back up saves before deletion (skip game if unsuccessful)</ConfirmCheck>:null}
+              <div className="gm-batch-summary"><div><strong>{bytes(batchTotal)}</strong><small>{selectedGames.length} / {MAX_BATCH} selected · estimated game data</small></div>
+                <Action kind="primary" disabled={loading||!selectedGames.length||!!scan?.missing_libraries?.length} onClick={reviewBatch}>Review cleanup</Action>
+              </div>
+              <div className="gm-note">X Select leftovers · Y Deselect all · START Review · B Exit</div>
+            </div>:null}
+            <GameTable items={visibleGames} onOpen={selectMode?toggleGame:openEntry} selected={selectMode?selected:undefined} includeInstalled={includeInstalled} artEnabled={artEnabled} artRevision={artRevision}/>
             {visible.length>visibleLimit?<div className="gm-section-head">
               <span className="gm-smallnote">Showing {Math.min(visibleLimit,visible.length)} of {visible.length} entries</span>
               <Action onClick={()=>setVisibleLimit(v=>v+60)}>Show 60 more games</Action>
@@ -570,7 +694,7 @@ export function ModernGameSweep(){
           {view==="settings"&&<div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.5 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">GameSweep v0.8.6 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:
@@ -655,14 +779,44 @@ export function ModernGameSweep(){
           </Focusable>
         </>:null}
         {dialog?<Modal title={
+          dialog.kind==="batchReview"?"Review batch cleanup":
+          dialog.kind==="batchProgress"?"Cleaning game data":
+          dialog.kind==="batchReport"?"Batch cleanup report":
           dialog.kind==="cleanupChoice"?"Clean up game data":
           dialog.kind==="cleanupConfirm"?"Confirm permanent deletion":
           dialog.kind==="backupPreview"?"Back up save files":
           dialog.kind==="notFound"?"Save files not detected":
           dialog.kind==="restoreConfirm"?"Restore save files":
           dialog.kind==="storagePicker"?"Choose backup destination":"Locate game save folder"
-        } onCancel={back}>
+        } onCancel={back} closeLabel={dialog.kind==="batchProgress"?(batchStopping?"Stopping…":"Stop after current game"):dialog.kind==="batchReport"?"Close report":"Cancel / Back"} closeDisabled={dialog.kind==="batchProgress"&&batchStopping}>
           <ErrorBanner message={error} onDismiss={()=>setError("")}/>
+          {dialog.kind==="batchReview"?<>
+            <p>Review these exact games and data before confirming. Game installations are not removed.</p>
+            <div className="gm-modal-rows">
+              <strong>{(dialog.preview.rows||[]).filter(r=>r.ready).length} ready · {(dialog.preview.rows||[]).filter(r=>!r.ready).length} skipped</strong>
+              <span>Compatdata: {bytes((dialog.preview.rows||[]).reduce((n,r)=>n+r.prefix_bytes,0))}</span>
+              <span>Shader cache: {bytes((dialog.preview.rows||[]).reduce((n,r)=>n+r.shader_bytes,0))}</span>
+              <strong>Estimated game data: {bytes((dialog.preview.rows||[]).reduce((n,r)=>n+r.bytes,0))}</strong>
+              <span>Save backup: {dialog.preview.backup?"Required before prefix removal":"Off / shader only"}</span>
+            </div>
+            <div className="gm-batch-results">{(dialog.preview.rows||[]).map(r=><div key={r.library+"|"+r.appid}><strong>{r.name}</strong><small>{r.ready?bytes(r.bytes)+" · "+r.status:r.reason}</small><small>{r.library}</small></div>)}</div>
+            <div className="gm-modal-warning">Permanent deletion. Prefixes may contain undetected saves even after a successful backup. Close all games. Combined removal may be partially completed if an I/O error occurs.</div>
+            <ConfirmCheck value={ack} onChange={setAck}>I understand the selected data will be permanently removed.</ConfirmCheck>
+            {dialog.preview.installed?<ConfirmCheck value={installedAck} onChange={setInstalledAck}>I also authorize cleanup of registered games.</ConfirmCheck>:null}
+            <Action kind="danger" disabled={busy||!ack||!!dialog.preview.installed&&!installedAck||!(dialog.preview.rows||[]).some(r=>r.ready)} onClick={()=>void runBatch(dialog.preview)}>Confirm batch cleanup</Action>
+          </>:null}
+          {dialog.kind==="batchProgress"||dialog.kind==="batchReport"?<>
+            <div className="gm-modal-rows">
+              <strong>{batchResults.length} of {dialog.preview.rows?.length||0} processed</strong>
+              <progress className="gm-batch-progress" value={batchResults.length} max={dialog.preview.rows?.length||1}/>
+              {batchCurrent?<span>Processing: {batchCurrent}</span>:null}
+              <span>{batchResults.filter(r=>r.state==="completed").length} completed · {batchResults.filter(r=>r.state==="skipped").length} skipped · {batchResults.filter(r=>r.state==="failed").length} failed · {batchResults.filter(r=>r.state==="stopped").length} stopped</span>
+              <strong>Removed game data (estimate): {bytes(batchResults.reduce((n,r)=>n+r.bytes,0))}</strong>
+              <small>Actual free space may differ after backups, sparse files or partial removal.</small>
+            </div>
+            <div className="gm-batch-results">{batchResults.map(r=><div key={r.library+"|"+r.appid}><strong>{r.name} · {r.state}</strong><small>{r.reason||bytes(r.bytes)}{r.backup_id?" · save backup created":""}</small></div>)}</div>
+            {dialog.kind==="batchProgress"?<p>{batchStopping?"Stopping before the next game. Current operation cannot be undone.":"Games are processed sequentially. Do not close Steam or disconnect storage."}</p>:null}
+          </>:null}
           {dialog.kind==="cleanupChoice"?<>
             <p>Choose what to remove from <strong>{dialog.entry.name}</strong>. The game itself will not be uninstalled.</p>
             <div className="gm-modal-rows"><span>Compatdata: {bytes(dialog.entry.prefix_bytes)}</span><span>Shader cache: {bytes(dialog.entry.shader_bytes)}</span></div>

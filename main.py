@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent))
 from scanner import VERSION, read_cache, scan, write_cache
 from artwork import Artwork
+from batch_cleanup import prepare_batch, execute_game, CONFIRM, INSTALLED_CONFIRM
 from cleanup import (CleanupError, preview_cleanup, execute_cleanup,
                      preview_all_cleanup, execute_all_cleanup)
 from saves import (SaveError, preview_saves, create_backup, list_backups,
@@ -126,6 +127,7 @@ class Plugin:
         self.artwork = Artwork(self.home, self.cache_path.parent)
         self.artwork_slots = asyncio.Semaphore(3)
         self.pending_deletions = {}
+        self.pending_batch = None
         self.pending_restores = {}
         decky.logger.info("GameSweep %s ready (guarded cleanup)", VERSION)
 
@@ -189,6 +191,49 @@ class Plugin:
             return await asyncio.to_thread(_github_update)
         except (OSError, HTTPError, URLError, ValueError, RuntimeError) as exc:
             return {"available": False, "version": VERSION, "url": "", "error": _network_error(exc)}
+
+    async def prepare_batch_cleanup(self, selections, kind: str, include_installed: bool, backup: bool):
+        async with self.lock:
+            try:
+                data = await asyncio.to_thread(prepare_batch, self.home, self.cache_path,
+                                               selections, kind, include_installed, backup)
+                token = uuid4().hex
+                self.pending_batch = {"token": token, "at": monotonic(), "next": 0, **data}
+                return {"ok": True, "token": token, "rows": data["rows"],
+                        "installed": data["installed"], "backup": data["backup"], "kind": data["kind"]}
+            except (CleanupError, OSError, ValueError, RuntimeError) as exc:
+                return {"ok": False, "error": str(exc)}
+
+    async def batch_cleanup_step(self, token: str, index: int, confirmation: str):
+        async with self.lock:
+            batch = self.pending_batch
+            if not batch or token != batch["token"]:
+                return {"ok": False, "error": "Batch confirmation unavailable; review again"}
+            expiry = 120 if batch["next"] == 0 else 600
+            if monotonic() - batch["at"] > expiry:
+                self.pending_batch = None
+                return {"ok": False, "error": "Batch confirmation expired"}
+            expected = INSTALLED_CONFIRM if batch["installed"] else CONFIRM
+            if confirmation != expected or type(index) is not int or index != batch["next"]:
+                return {"ok": False, "error": "Invalid confirmation or batch sequence"}
+            if index >= len(batch["plans"]):
+                return {"ok": False, "error": "No remaining games"}
+            # Consume this index before performing I/O; no destructive replay.
+            batch["next"] += 1
+            try:
+                row = await asyncio.to_thread(execute_game, self.home, self.cache_path,
+                                              batch["plans"][index], batch["backup"])
+            finally:
+                batch["at"] = monotonic()
+            if batch["next"] >= len(batch["plans"]):
+                self.pending_batch = None
+            return {"ok": True, "row": row}
+
+    async def cancel_batch_cleanup(self, token: str):
+        async with self.lock:
+            if self.pending_batch and self.pending_batch["token"] == token:
+                self.pending_batch = None
+            return {"ok": True}
 
     async def prepare_cleanup(self, library: str, appid: str, kind: str,
                               allow_installed: bool = False):
@@ -392,3 +437,4 @@ class Plugin:
     async def _unload(self):
         self.pending_deletions.clear()
         self.pending_restores.clear()
+        self.pending_batch = None

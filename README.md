@@ -1,4 +1,8 @@
-# GameSweep v0.8.5
+# GameSweep v0.8.6
+
+## v0.8.6 — Batch cleanup
+
+Select up to 100 games in Games, including filtered leftovers. Registered games require explicit opt-in and separate confirmation; uncertain games are excluded. Review exact game-data sizes, select compatdata, shaders or both, and optionally require save backup (default on for prefix cleanup). Failed backups skip the whole game. One-use sequential backend steps recheck the original pinned previews, and stop after the current game. Report completed, skipped, failed and stopped entries; byte totals are estimates, not net disk-space measurements. Native controller shortcuts and device navigation need physical testing.
 
 ## v0.8.5 — Game Details controller navigation
 
@@ -56,7 +60,7 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 ## Installation
 
 1. Install Decky Loader on SteamOS.
-2. Download **GameSweep-v0.8.5.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
+2. Download **GameSweep-v0.8.6.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
 3. In Decky developer settings, select **Install Plugin from ZIP File** and choose the downloaded release ZIP.
 4. Select GameSweep in the Decky menu; it automatically enters fullscreen.
 5. Open **Settings → Check for updates** to check GitHub Releases for future versions.
