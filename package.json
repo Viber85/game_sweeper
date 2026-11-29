@@ -1,6 +1,6 @@
 {
   "name": "game-sweeper",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "type": "module",
   "description": "SteamOS Decky compatdata and shader cache manager with guarded cleanup",
   "repository": "https://github.com/Viber85/game_sweeper",

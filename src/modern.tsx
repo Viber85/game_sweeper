@@ -24,6 +24,7 @@ import { GameArtwork } from "./GameArtwork";
 import { getArtworkSettings,setArtworkEnabled,setArtworkKey,clearArtworkCache,resetArtworkMemory } from "./artwork";
 import type { ArtworkSettings } from "./artwork";
 import { focusGameSweepFirstButton, useGameSweepGamepadFocus } from "./focus";
+import type { DrawerAction } from "./focusGeometry";
 
 type View = "overview" | "games" | "backups" | "settings";
 type Dialog =
@@ -50,11 +51,11 @@ function leave():void{
   catch { Router.Navigate("/library/home"); }
 }
 
-function Action({children,onClick,kind="secondary",disabled=false}:{
+function Action({children,onClick,kind="secondary",disabled=false,drawerAction}:{
   children:ReactNode;onClick:()=>void;kind?:"primary"|"secondary"|"danger";
-  disabled?:boolean;
+  disabled?:boolean;drawerAction?:DrawerAction;
 }){
-  return <div className={"gm-"+kind}>
+  return <div className={"gm-"+kind} data-gs-drawer-action={drawerAction}>
     <ButtonItem layout="below" disabled={disabled} onClick={onClick}>{children}</ButtonItem>
   </div>;
 }
@@ -149,6 +150,7 @@ export function ModernGameSweep(){
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [entry,setEntry]=useState<Entry|null>(null);
+  const [pathsOpen,setPathsOpen]=useState(false);
   const [dialog,setDialog]=useState<Dialog>(null);
   const [ack,setAck]=useState(false);
   const [installedAck,setInstalledAck]=useState(false);
@@ -192,7 +194,7 @@ export function ModernGameSweep(){
       if(!root.isConnected)return;
       let moved=false;
       if(dialog)moved=focusGameSweepFirstButton(root,".gs-modal .DialogButton");
-      else if(entry)moved=focusGameSweepFirstButton(root,".gm-drawer .DialogButton");
+      else if(entry)moved=focusGameSweepFirstButton(root,'[data-gs-drawer-action="close"] .DialogButton',remaining>0);
       else{
         const row=Array.from(root.querySelectorAll<HTMLElement>("[data-game-key]"))
           .find(el=>el.dataset.gameKey===lastGameKey.current);
@@ -207,7 +209,7 @@ export function ModernGameSweep(){
 
   const openEntry=useCallback((item:Entry)=>{
     lastGameKey.current=item.library+"|"+item.id;
-    setEntry(item);
+    setPathsOpen(false);setEntry(item);
   },[]);
 
   const refresh=useCallback(async()=>{
@@ -449,7 +451,7 @@ export function ModernGameSweep(){
   return <Focusable onCancelButton={back} onGamepadDirection={onDirection} flow-children="row" style={{width:"100%",height:"100%",minHeight:0}}>
     <div ref={rootRef} className="gm-shell">
       <style>{modernStyle}</style>
-      <aside className="gm-rail">
+      <aside className="gm-rail" inert={!!entry&&!dialog} aria-hidden={!!entry&&!dialog?true:undefined}>
         <div className="gm-brand"><span className="gm-logo"><FaBroom/></span>
           <div><strong>GameSweep</strong><small>Storage manager</small></div>
         </div>
@@ -465,10 +467,11 @@ export function ModernGameSweep(){
           <div>SteamOS Game Mode</div>
           <div>↑↓←→ Navigate · A Select</div>
           <div>B Back / Close</div>
-          <div>v0.8.4 test</div>
+          <div>v0.8.5 test</div>
         </div>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
+        <div inert={!!entry&&!dialog} aria-hidden={!!entry&&!dialog?true:undefined}>
         <Focusable className="gm-inner" flow-children="column">
           <header className="gm-header">
             <div>
@@ -567,7 +570,7 @@ export function ModernGameSweep(){
           {view==="settings"&&<div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.4 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">GameSweep v0.8.5 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:
@@ -607,11 +610,12 @@ export function ModernGameSweep(){
           </div>}
 
         </Focusable>
+        </div>
         {entry&&!dialog?<><div className="gm-scrim" onClick={()=>setEntry(null)}/>
-          <Focusable className="gm-drawer" flow-children="column" role="dialog" aria-label="Game details">
+          <Focusable className="gm-drawer" flow-children="column" role="dialog" aria-modal="true" aria-label="Game details">
             <div className="gm-drawer-body">
               <div className="gm-drawer-top"><span>Game details</span>
-                <Action onClick={()=>setEntry(null)}><FaArrowLeft/> Close</Action></div>
+                <Action drawerAction="close" onClick={()=>setEntry(null)}><FaArrowLeft/> Close</Action></div>
               <GameArtwork game={entry} kind="hero" enabled={artEnabled} revision={artRevision}/>
               <h2>{entry.name}</h2>
               <div className="gm-drawer-meta"><Source value={entry.game_type}/><span aria-hidden="true">·</span><Badge entry={entry}/></div>
@@ -623,12 +627,14 @@ export function ModernGameSweep(){
               </div>
               <div className="gm-drawer-section">
                 <h3>Actions</h3>
-                <div className="gm-drawer-buttons">
-                  <Action kind="primary" onClick={()=>beginCleanup(entry)} disabled={loading}><FaBroom/> Cleanup options</Action>
-                  <Action onClick={()=>beginSave(entry)} disabled={loading||!entry.prefix_path}><FaSave/> Backup saves</Action>
-                  <Action onClick={()=>openSavePicker(entry)} disabled={loading||!entry.prefix_path}><FaFolderOpen/> Find save folder</Action>
-                  {entry.name_source==="unknown"?<Action onClick={()=>lookupName(entry)} disabled={loading}><FaSearch/> Lookup title</Action>:null}
-                </div>
+                <Focusable className="gm-drawer-buttons" flow-children="column">
+                  <Action drawerAction="cleanup" kind="primary" onClick={()=>beginCleanup(entry)} disabled={loading}><FaBroom/> Cleanup options</Action>
+                  <Focusable className="gm-drawer-action-row" flow-children="row">
+                    <Action drawerAction="backup" onClick={()=>beginSave(entry)} disabled={loading||!entry.prefix_path}><FaSave/> Backup saves</Action>
+                    <Action drawerAction="folder" onClick={()=>openSavePicker(entry)} disabled={loading||!entry.prefix_path}><FaFolderOpen/> Find save folder</Action>
+                  </Focusable>
+                  {entry.name_source==="unknown"?<Action drawerAction="lookup" onClick={()=>lookupName(entry)} disabled={loading}><FaSearch/> Lookup title</Action>:null}
+                </Focusable>
                 <p className="gm-note">A Proton prefix may contain unique save files. Back up recognized saves before deleting it.</p>
               </div>
               <div className="gm-drawer-section">
@@ -638,8 +644,11 @@ export function ModernGameSweep(){
                   <div>Classification: {entry.status==="installed"?"Registered in Steam":entry.status}</div>
                   <div>Evidence: {entry.type_source} · Name: {entry.name_source}</div>
                   <div>{entry.reason}</div>
-                  <details><summary>Storage paths</summary><code>{entry.library}</code>
-                    <code>{entry.prefix_path||"No prefix"}</code><code>{entry.shader_path||"No shader cache"}</code></details>
+                  <div className="gm-storage-paths">
+                    <Action drawerAction="paths" onClick={()=>setPathsOpen(v=>!v)}>{pathsOpen?"Hide storage paths":"Storage paths"} <FaChevronRight style={{transform:pathsOpen?"rotate(90deg)":undefined}}/></Action>
+                    {pathsOpen?<div className="gm-storage-path-values"><code>{entry.library}</code>
+                      <code>{entry.prefix_path||"No prefix"}</code><code>{entry.shader_path||"No shader cache"}</code></div>:null}
+                  </div>
                 </div>
               </div>
             </div>

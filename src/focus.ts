@@ -6,8 +6,8 @@
 import { GamepadButton, getGamepadNavigationTrees } from "@decky/ui";
 import { useCallback, useEffect } from "react";
 import type { RefObject } from "react";
-import { directionalIndex } from "./focusGeometry";
-import type { Direction } from "./focusGeometry";
+import { directionalIndex,drawerNeighbor } from "./focusGeometry";
+import type { Direction,DrawerAction } from "./focusGeometry";
 
 type FocusNode={Element?:HTMLElement|null;GetChildren?:()=>[FocusNode[],number];BTakeFocus?:(source:number,direction:number)=>boolean};
 type FocusTree={Root?:FocusNode|null};
@@ -80,10 +80,10 @@ function moveTo(el:HTMLElement,button:number,keyboard=false):boolean{
   }
   return false;
 }
-export function focusGameSweepFirstButton(root:HTMLElement,selector:string):boolean{
+export function focusGameSweepFirstButton(root:HTMLElement,selector:string,nativeOnly=false):boolean{
   const element=root.querySelector<HTMLElement>(selector);
   if(!element)return false;
-  return moveTo(element,GamepadButton.DIR_DOWN,true);
+  return moveTo(element,GamepadButton.DIR_DOWN,!nativeOnly);
 }
 export function useGameSweepGamepadFocus(rootRef:RefObject<HTMLDivElement|null>,modalOpen:boolean){
   const handle=useCallback((event:Event)=>{
@@ -100,7 +100,30 @@ export function useGameSweepGamepadFocus(rootRef:RefObject<HTMLDivElement|null>,
     if(keyboard&&target.closest("input,textarea,select,[contenteditable=true]"))return;
     const modal=modalOpen?root.querySelector(".gs-modal"):null;
     const drawer=root.querySelector(".gm-drawer");
-    const restricted=modal||drawer;
+    // A fixed-position drawer is visually above the game list but is still
+    // part of the same Steam navigation tree. Keep its actions in a separate
+    // directional graph, and never allow an edge to move into the list.
+    if(drawer&&!modal){
+      const pool=controls(drawer).filter(el=>el.closest("[data-gs-drawer-action]"));
+      const action=(el:HTMLElement|undefined)=>el?.closest<HTMLElement>("[data-gs-drawer-action]")?.dataset.gsDrawerAction as DrawerAction|undefined;
+      const available=pool.map(el=>action(el)).filter((a):a is DrawerAction=>!!a);
+      const focused=currentIn(pool,target)||currentIn(pool,root.ownerDocument.activeElement);
+      const current=action(focused);
+      const next=drawerNeighbor(available,current,direction);
+      const candidate=pool.find(el=>action(el)===next);
+      const consume=()=>{event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();};
+      if(candidate&&candidate!==focused){
+        if(moveTo(candidate,DIR[direction],keyboard)){
+          consume();
+        }
+        // A failed native transfer is handled by the drawer's nested native
+        // row/column Focusables; the background is inert while it is open.
+      }else if(focused){
+        consume();
+      }
+      return;
+    }
+    const restricted=modal;
     const zone=restricted||root;
     const pool=controls(zone);if(!pool.length)return;
     const focused=currentIn(pool,target)||currentIn(pool,root.ownerDocument.activeElement);

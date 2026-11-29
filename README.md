@@ -1,4 +1,8 @@
-# GameSweep v0.8.4
+# GameSweep v0.8.5
+
+## v0.8.5 — Game Details controller navigation
+
+The Game Details drawer uses dedicated directional rows, native Decky row/column focus groups, an inert background while open, native storage-path controls, and native focus retries on entry. The main list and cleanup/backup dialogs retain their existing navigation rules. Regression tests cover the normal drawer, missing optional actions and edges. Device testing is still required.
 
 ## v0.8.4 — Game artwork
 
@@ -52,7 +56,7 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 ## Installation
 
 1. Install Decky Loader on SteamOS.
-2. Download **GameSweep-v0.8.4.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
+2. Download **GameSweep-v0.8.5.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
 3. In Decky developer settings, select **Install Plugin from ZIP File** and choose the downloaded release ZIP.
 4. Select GameSweep in the Decky menu; it automatically enters fullscreen.
 5. Open **Settings → Check for updates** to check GitHub Releases for future versions.

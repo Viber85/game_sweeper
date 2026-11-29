@@ -21,3 +21,26 @@ export function directionalIndex(rects:readonly Bounds[],current:number,directio
   }
   return best;
 }
+
+
+// Drawer navigation follows the rendered rows rather than screen coordinates.
+// Full-width controls are visited vertically; left/right stays on paired rows.
+export type DrawerAction="close"|"cleanup"|"backup"|"folder"|"lookup"|"paths";
+const drawerRows:readonly (readonly DrawerAction[])[]=[
+  ["close"],["cleanup"],["backup","folder"],["lookup"],["paths"],
+];
+export function drawerNeighbor(available:readonly DrawerAction[],current:DrawerAction|undefined,
+                               direction:Direction):DrawerAction|undefined{
+  const rows=drawerRows.map(row=>row.filter(action=>available.includes(action))).filter(row=>row.length);
+  if(!current||!available.includes(current))return rows[0]?.[0];
+  const row=rows.findIndex(r=>r.includes(current));
+  if(row<0)return rows[0]?.[0];
+  const column=rows[row].indexOf(current);
+  if(direction==="left"||direction==="right")
+    return rows[row][column+(direction==="left"?-1:1)];
+  const next=rows[row+(direction==="up"?-1:1)];
+  if(!next)return undefined;
+  // From the close button, move down to the primary cleanup action;
+  // when leaving paired actions, a single full-width row takes focus.
+  return next[Math.min(column,next.length-1)];
+}
