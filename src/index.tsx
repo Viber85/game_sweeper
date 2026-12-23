@@ -1,55 +1,28 @@
-import { Navigation, Router, staticClasses } from "@decky/ui";
+import { ButtonItem, Navigation, Router, staticClasses } from "@decky/ui";
 import { definePlugin, routerHook } from "@decky/api";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { FaBroom } from "react-icons/fa";
 import { GameSweepFullScreen } from "./fullscreen";
 import { ModernGameSweep } from "./modern";
-
-const FULLSCREEN_PATH = "/gamesweep";
-
-// Decky retains the last selected plugin when the Quick Access menu closes.
-// Avoid an endless re-open cycle when a user comes back from fullscreen.
-let showReturnHintOnce = false;
-
-function openFullScreen(): void {
-  Router.CloseSideMenus();
-  try {
-    Navigation.Navigate(FULLSCREEN_PATH);
-  } catch {
-    Router.Navigate(FULLSCREEN_PATH);
-  }
-}
+import { GAME_SWEEP_PATH, navigateGameSweep } from "./navigation";
 
 function Launcher() {
-  const [returnHint, setReturnHint] = useState(false);
-
-  useEffect(() => {
-    if (showReturnHintOnce) {
-      showReturnHintOnce = false;
-      setReturnHint(true);
-      return;
-    }
-
-    // Defer until the plugin panel has mounted. On a new selection
-    // the fullscreen route opens without any extra "Enter" button.
-    const timer = window.setTimeout(() => {
-      showReturnHintOnce = true;
-      openFullScreen();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  return (
-    <div style={{ padding: 12, fontSize: 13, opacity: 0.8 }}>
-      {returnHint
-        ? "Press B to return to Decky's plugin list. Select GameSweep to open it again."
-        : "Opening GameSweep fullscreen…"}
-    </div>
-  );
+  const [error,setError]=useState("");
+  // Decky may remount its last selected panel when closing the QAM.
+  // Never navigate from mount alone; open only when the user presses the button.
+  function open(){
+    setError("");
+    try {navigateGameSweep(GAME_SWEEP_PATH,Navigation,Router);}
+    catch(e){setError("Could not open GameSweep: "+String(e));}
+  }
+  return <div style={{padding:12}}>
+    <ButtonItem layout="below" onClick={open}>Open GameSweep</ButtonItem>
+    {error?<div role="alert" style={{marginTop:8}}>{error}</div>:null}
+  </div>;
 }
 
 export default definePlugin(() => {
-  routerHook.addRoute(FULLSCREEN_PATH, ModernGameSweep);
+  routerHook.addRoute(GAME_SWEEP_PATH, ModernGameSweep);
   routerHook.addRoute("/gamesweep-classic", GameSweepFullScreen);
   return {
     name: "GameSweep",
@@ -57,7 +30,7 @@ export default definePlugin(() => {
     icon: <FaBroom />,
     content: <Launcher />,
     onDismount() {
-      routerHook.removeRoute(FULLSCREEN_PATH);
+      routerHook.removeRoute(GAME_SWEEP_PATH);
       routerHook.removeRoute("/gamesweep-classic");
     }
   };

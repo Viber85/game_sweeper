@@ -1,12 +1,12 @@
 import { ButtonItem, Dropdown, TextField, Focusable, Navigation, Router, GamepadButton, DialogButton } from "@decky/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode, CSSProperties } from "react";
+import type { ReactNode } from "react";
 import type { GamepadEvent } from "@decky/ui";
 import {
   FaBroom, FaCog, FaDownload, FaExclamationTriangle, FaFolderOpen, FaHdd,
   FaHome, FaList, FaSave, FaSearch, FaSyncAlt, FaUndo,
   FaArrowLeft, FaArrowUp, FaInfoCircle,
-  FaChevronRight
+  FaChevronRight, FaSignOutAlt
 } from "react-icons/fa";
 import {
   bytes, scanStorage, resolveName, checkUpdate, requestDeckyUpdate,
@@ -19,9 +19,11 @@ import {
 import type {
   Entry, ScanData, Status, GameType, CleanupKind, CleanupPreview,
   SaveSnapshot, SavePreview, RestorePreview, BackupLocation,
-  DirectoryBrowser, ManualSaveBrowser, UpdateInfo, UninstallPlan
+  DirectoryBrowser, ManualSaveBrowser, UpdateInfo, UninstallPlan, Disk
 } from "./api";
 import { getSteamURL, openSteamUninstall } from "./steamUninstall";
+import { navigateGameSweep, STEAM_HOME_PATH } from "./navigation";
+import { selectedPreview, diskUsage, uniqueDisks, driveLabel } from "./focusLayout";
 import { modernStyle } from "./modernStyles";
 import { GameArtwork } from "./GameArtwork";
 import { getArtworkSettings,setArtworkEnabled,setArtworkKey,clearArtworkCache,resetArtworkMemory } from "./artwork";
@@ -58,10 +60,7 @@ const SECTIONS: Array<{id:View;label:string;icon:ReactNode}> = [
 ];
 
 function leave():void{
-  Router.CloseSideMenus();
-  // Navigation.NavigateBack does not exist in the installed Decky API.
-  try { Navigation.Navigate("/library/home"); }
-  catch { Router.Navigate("/library/home"); }
+  navigateGameSweep(STEAM_HOME_PATH,Navigation,Router);
 }
 
 function Action({children,onClick,kind="secondary",disabled=false,drawerAction}:{
@@ -75,7 +74,7 @@ function Action({children,onClick,kind="secondary",disabled=false,drawerAction}:
 
 function Badge({entry}:{entry:Entry}){
   return <span className={"gm-status "+(entry.status==="installed"?"":entry.status==="review"?"review":"candidate")}>
-    {entry.status==="installed"?"Registered":entry.status==="review"?"Needs review":"Potential leftover"}
+    {entry.status==="installed"?(entry.game_type==="steam"&&entry.type_source==="manifest"?"Installed":"Registered"):entry.status==="review"?"Needs review":"Potential leftover"}
   </span>;
 }
 
@@ -85,13 +84,15 @@ function Source({value}:{value:GameType}){
   </span>;
 }
 
-function RowControl({entry,selected,onOpen,onSelectionShortcut,onReviewShortcut,children}:{
+function RowControl({entry,selected,onOpen,onPreview,onCancelShortcut,onSelectionShortcut,onReviewShortcut,children}:{
   entry:Entry;selected?:ReadonlySet<string>;onOpen:(entry:Entry)=>void;
+  onPreview?:(entry:Entry)=>void;onCancelShortcut?:(event:GamepadEvent)=>void;
   onSelectionShortcut?:(event:GamepadEvent,entry:Entry)=>void;onReviewShortcut?:(event:GamepadEvent)=>void;children:ReactNode;
 }){
   if(!onSelectionShortcut)return <ButtonItem layout="below" onClick={()=>onOpen(entry)}>{children}</ButtonItem>;
   const disabled=!!selected&&!eligible(entry,true);
   return <DialogButton disabled={disabled} onClick={()=>onOpen(entry)}
+    onGamepadFocus={()=>onPreview?.(entry)} onCancelButton={onCancelShortcut}
     onOptionsButton={e=>onSelectionShortcut(e,entry)}
     onOptionsActionDescription={selected?"Exit selection":"Select games"}
     onMenuButton={selected?onReviewShortcut:undefined}
@@ -100,19 +101,19 @@ function RowControl({entry,selected,onOpen,onSelectionShortcut,onReviewShortcut,
   </DialogButton>;
 }
 
-const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision,selected,onHold,onSelectionShortcut,onReviewShortcut}:{items:Entry[];onOpen:(entry:Entry)=>void;artEnabled:boolean;artRevision:number;selected?:ReadonlySet<string>;onHold?:(entry:Entry)=>void;onSelectionShortcut?:(event:GamepadEvent,entry:Entry)=>void;onReviewShortcut?:(event:GamepadEvent)=>void}){
+const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision,selected,onHold,onSelectionShortcut,onReviewShortcut,onPreview,previewKey,onCancelShortcut,storageLabels}:{items:Entry[];onOpen:(entry:Entry)=>void;artEnabled:boolean;artRevision:number;selected?:ReadonlySet<string>;onHold?:(entry:Entry)=>void;onSelectionShortcut?:(event:GamepadEvent,entry:Entry)=>void;onReviewShortcut?:(event:GamepadEvent)=>void;onPreview?:(entry:Entry)=>void;previewKey?:string;onCancelShortcut?:(event:GamepadEvent)=>void;storageLabels?:ReadonlyMap<string,string>}){
   const hold=useGameHold(onHold?key=>{const item=items.find(e=>gameKey(e)===key);if(item)onHold(item);}:undefined);
   if(!items.length)return <div className="gm-empty">No games match these filters. Run a scan or change the filters.</div>;
-  return <div className="gm-card gm-game-table">
+  return <div className={"gm-card gm-game-table"+(onPreview?" gm-focus-table":"")}>
     <div className="gm-table-head">
       <span>Game / storage</span><span>AppID</span><span className="gm-col-status">Status</span>
       <span style={{textAlign:"right"}}>Size</span><span/>
     </div>
-    {items.map(entry=><div className={"gm-game-row-wrap"+(selected?.has(gameKey(entry))?" gm-batch-selected":"")} data-game-key={gameKey(entry)} key={gameKey(entry)}
+    {items.map(entry=><div className={"gm-game-row-wrap"+(selected?.has(gameKey(entry))?" gm-batch-selected":"")+(previewKey===gameKey(entry)?" gm-preview-selected":"")} data-game-key={gameKey(entry)} key={gameKey(entry)}
       onPointerDownCapture={e=>hold.down(e,gameKey(entry))} onPointerMoveCapture={hold.move}
       onPointerUpCapture={hold.end} onPointerCancelCapture={hold.end} onLostPointerCapture={hold.end}
-      onClickCapture={e=>hold.click(e,gameKey(entry))} onContextMenuCapture={hold.contextMenu}>
-      <RowControl entry={entry} selected={selected} onOpen={onOpen} onSelectionShortcut={onSelectionShortcut} onReviewShortcut={onReviewShortcut}>
+      onFocusCapture={()=>onPreview?.(entry)} onClickCapture={e=>hold.click(e,gameKey(entry))} onContextMenuCapture={hold.contextMenu}>
+      <RowControl entry={entry} selected={selected} onOpen={onOpen} onPreview={onPreview} onCancelShortcut={onCancelShortcut} onSelectionShortcut={onSelectionShortcut} onReviewShortcut={onReviewShortcut}>
 
         <div className="gm-game-row-content">
           <div className="gm-game-cell">
@@ -122,7 +123,7 @@ const GameTable=memo(function GameTable({items,onOpen,artEnabled,artRevision,sel
               <div className="gm-game-name">{entry.name}</div>
               <div className="gm-game-sub">
                 <Source value={entry.game_type}/>
-                <span>{entry.prefix_bytes>0?"Proton data":entry.shader_bytes>0?"Shader cache":"Game data"}</span>
+                {onPreview?<><span>{storageLabels?.get(entry.library)||entry.library.split("/").pop()||"Storage"}</span><Badge entry={entry}/></>:<span>{entry.prefix_bytes>0?"Proton data":entry.shader_bytes>0?"Shader cache":"Game data"}</span>}
               </div>
             </div>
           </div>
@@ -145,6 +146,45 @@ function Metric({title,value,note,accent=false}:{
   </div>;
 }
 
+function DriveMeter({disk}:{disk:Disk}){
+  const pct=diskUsage(disk);
+  return <div className="gm-drive-meter" title={disk.library}>
+    <svg viewBox="0 0 64 64" aria-label={pct===null?"Usage unavailable":Math.round(pct)+" percent used"}>
+      <circle cx="32" cy="32" r="26" fill="none" stroke="var(--gm-line)" strokeWidth="5"/>
+      {pct!==null?<circle cx="32" cy="32" r="26" fill="none" stroke="var(--gm-accent)" strokeWidth="5" pathLength="100" strokeDasharray={pct+" "+(100-pct)} transform="rotate(-90 32 32)"/>:null}
+      <text x="32" y="30" textAnchor="middle" fill="var(--gm-text)" fontSize="13" fontWeight="700">{pct===null?"—":Math.round(pct)+"%"}</text>
+      <text x="32" y="41" textAnchor="middle" fill="var(--gm-muted)" fontSize="9">used</text>
+    </svg>
+    <div className="gm-drive-copy"><span>{driveLabel(disk)}</span><strong>{pct===null?"—":bytes(disk.free)+" free"}</strong><small>{pct===null?"Capacity unavailable":"of "+bytes(disk.total)}</small></div>
+  </div>;
+}
+function StorageStrip({disks,total,potential}:{disks:Disk[];total:number|undefined;potential:number|undefined}){
+  return <section className="gm-storage-strip" aria-label="Storage summary">
+    <div className="gm-drive-group">{uniqueDisks(disks).map(d=><DriveMeter key={d.device_id||d.library} disk={d}/>)}{!disks.length?<div className="gm-note">Storage not available. Run a scan.</div>:null}</div>
+    <div className="gm-strip-metric"><small>Total game data</small><strong>{total===undefined?"—":bytes(total)}</strong></div>
+    <div className="gm-strip-metric"><small>Potential cleanup</small><strong>{potential===undefined?"—":bytes(potential)}</strong></div>
+  </section>;
+}
+function FocusDetails({item,artEnabled,artRevision,loading,onCleanup,onBackup,onDetails,storageLabel}:{
+  item:Entry;artEnabled:boolean;artRevision:number;loading:boolean;onCleanup:()=>void;onBackup:()=>void;onDetails:()=>void;storageLabel:string;
+}){
+ const total=item.prefix_bytes+item.shader_bytes;
+ const prefix=total?item.prefix_bytes/total*100:0;
+ return <Focusable className="gm-focus-detail" flow-children="column" data-gs-focus-detail="true" aria-label="Selected game details">
+    <GameArtwork key={gameKey(item)} game={item} kind="hero" enabled={artEnabled} revision={artRevision}/>
+    <h2>{item.name}</h2><div className="gm-focus-meta"><Source value={item.game_type}/><span>· {storageLabel}</span><Badge entry={item}/></div>
+    <div className="gm-focus-total"><span>Local game data</span><strong>{bytes(total)}</strong></div>
+    <div className="gm-focus-breakdown-bar" aria-hidden="true"><span style={{width:prefix+"%"}}/><span style={{width:(total?100-prefix:0)+"%"}}/></div>
+    <div className="gm-focus-breakdown-row"><span><i/>Proton prefix</span><strong>{bytes(item.prefix_bytes)}</strong></div>
+    <div className="gm-focus-breakdown-row shader"><span><i/>Shader cache</span><strong>{bytes(item.shader_bytes)}</strong></div>
+    <Focusable className="gm-focus-actions" flow-children="row">
+      <Action kind="primary" disabled={loading} onClick={onCleanup}><FaBroom/> Cleanup options</Action>
+      <Action disabled={loading||!item.prefix_path} onClick={onBackup}><FaSave/> Back up saves</Action>
+    </Focusable>
+    <Action disabled={loading} onClick={onDetails}><FaInfoCircle/> More details <FaChevronRight/></Action>
+    {item.status==="installed"&&item.game_type==="steam"&&item.prefix_path?<p className="gm-note">Uninstall & Cleanup is available in cleanup options.</p>:null}
+ </Focusable>;
+}
 function ConfirmCheck({value,onChange,children}:{value:boolean;onChange:(v:boolean)=>void;children:ReactNode}){
   return <div className="gm-check gm-choice">
     <ButtonItem layout="below" onClick={()=>onChange(!value)}>
@@ -184,6 +224,7 @@ export function ModernGameSweep(){
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [entry,setEntry]=useState<Entry|null>(null);
+  const [previewKey,setPreviewKey]=useState("");
   const [pathsOpen,setPathsOpen]=useState(false);
   const [dialog,setDialog]=useState<Dialog>(null);
   const [ack,setAck]=useState(false);
@@ -325,7 +366,16 @@ export function ModernGameSweep(){
     }
     if(entry){setEntry(null);return;}
     if(selectMode){setSelectMode(false);setSelected(new Set());return;}
-    leave();
+    requestExit();
+  }
+
+  function requestExit(){
+    if(busyRef.current||batchRunning.current||scanningRef.current||artBusyRef.current||updateLoading||dialog||entry)return;
+    try{leave();}catch(e){setError("Could not return to Steam Home: "+String(e));}
+  }
+  function cancelShortcut(event:GamepadEvent){
+    if(event.defaultPrevented||event.detail?.is_repeat)return;
+    consumeShortcut(event);back();
   }
 
   const all=scan?.entries||[];
@@ -340,6 +390,20 @@ export function ModernGameSweep(){
     ).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="status"?a.status.localeCompare(b.status):b.bytes-a.bytes);
   },[scan,disk,status,source,search,sort]);
   const visibleGames=useMemo(()=>visible.slice(0,visibleLimit),[visible,visibleLimit]);
+  const preview=selectedPreview(visibleGames,previewKey);
+  const activePreviewKey=preview?gameKey(preview):"";
+  function focusPreview(item:Entry){if(!selectMode&&!dialog&&!entry&&!busyRef.current){const key=gameKey(item);lastGameKey.current=key;setPreviewKey(key);}}
+  function openPreview(item:Entry){
+    if(selectMode||dialog||entry||busyRef.current||scanningRef.current)return;
+    const key=gameKey(item);focusPreview(item);
+    // Focus only after the selected row and matching detail have rendered.
+    window.requestAnimationFrame(()=>{
+      const root=rootRef.current;
+      const row=root?.querySelector<HTMLElement>(".gm-preview-selected");
+      if(root?.isConnected&&row?.dataset.gameKey===key&&!root.querySelector(".gs-modal,.gm-drawer"))
+        focusGameSweepFirstButton(root,".gm-focus-detail .DialogButton");
+    });
+  }
   const selectedGames=useMemo(()=>(scan?.entries||[]).filter(e=>selected.has(gameKey(e))&&eligible(e,true)),[scan,selected]);
   const batchTotal=selectedGames.reduce((sum,e)=>sum+selectedBytes(e,"all"),0);
   const optionTotal=selectedGames.reduce((sum,e)=>sum+selectedBytes(e,batchKind),0);
@@ -416,8 +480,7 @@ export function ModernGameSweep(){
   // The backend already orders rows by descending byte count.
   const topGames=useMemo(()=>(scan?.entries||[]).slice(0,5),[scan]);
   const disks=scan?.disks||[];
-  const activeDisk=disks.find(d=>d.library===disk)||disks[0];
-  const usedPct=activeDisk?.total?Math.max(0,Math.min(100,Math.round(100*activeDisk.used/activeDisk.total))):0;
+  const storageLabels=useMemo(()=>new Map((scan?.disks||[]).map(d=>[d.library,driveLabel(d).replace("Internal SSD","SSD").replace("Internal storage","Internal")])),[scan]);
   const totals=useMemo(()=>{
     let prefixTotal=0,shaderTotal=0;
     for(const item of scan?.entries||[]){prefixTotal+=item.prefix_bytes;shaderTotal+=item.shader_bytes;}
@@ -425,7 +488,6 @@ export function ModernGameSweep(){
   },[scan]);
   const {prefixTotal,shaderTotal}=totals;
   const reviewCount=scan?.summary.review??0;
-  const potential=scan?.summary.candidate_bytes??0;
   const loading=scanning||busy;
 
   async function handleRun(task:()=>Promise<void>){
@@ -649,67 +711,42 @@ export function ModernGameSweep(){
     <div ref={rootRef} className="gm-shell">
       <style>{modernStyle}</style>
       <aside className="gm-rail" inert={!!entry||!!dialog} aria-hidden={entry||dialog?true:undefined}>
-        <div className="gm-brand"><span className="gm-logo"><FaBroom/></span>
-          <div><strong>GameSweep</strong><small>Storage manager</small></div>
-        </div>
+        <div className="gm-brand" aria-label="GameSweep"><span className="gm-logo"><FaBroom/></span></div>
         <Focusable className="gs-nav gm-nav" flow-children="column" role="navigation">
           {SECTIONS.map(section=><div className={"gm-nav-item"+(view===section.id?" active gs-active":"")} key={section.id}>
             <ButtonItem layout="below" onClick={()=>navigate(section.id)}>
               {section.icon}<span>{section.label}</span>
-              {section.id==="games"&&all.length>0?<small className="gm-nav-count">{all.length}</small>:null}
+
             </ButtonItem>
           </div>)}
+          <div className="gm-nav-item gm-exit">
+            <ButtonItem layout="below" disabled={loading||artBusy||updateLoading} onClick={requestExit}><FaSignOutAlt/><span>Exit app</span></ButtonItem>
+          </div>
         </Focusable>
-        <div className="gm-rail-footer">
-          <div>SteamOS Game Mode</div>
-          <div>↑↓←→ Navigate · A Select</div>
-          <div>B Back / Close</div>
-          <div>v0.8.9 test</div>
-        </div>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
         <div inert={!!entry||!!dialog} aria-hidden={entry||dialog?true:undefined}>
         <Focusable className="gm-inner" flow-children="column">
           <header className="gm-header">
             <div>
-              <h1>{view==="overview"?"Storage overview":view==="games"?"Games":view==="backups"?"Save backups":"Settings"}</h1>
-              <p className="gm-lede">{view==="overview"?"Disk usage, Proton data and shader caches.":view==="games"?"Review stored game data before removing it.":view==="backups"?"Back up and restore detected save files.":"Storage, updates and interface settings."}</p>
+              <span className="gm-brand-sub">GameSweep</span><h1>{view==="overview"?"Overview":view==="games"?"Games":view==="backups"?"Save Backups":"Settings"}</h1>
+
             </div>
             <div className="gm-header-actions">
-              <span className="gm-smallnote">{scan?.scanned_at?"Scanned "+new Date(scan.scanned_at).toLocaleTimeString():"Not scanned"}</span>
-              {!selectMode?<Action kind="primary" onClick={()=>{void refresh();}} disabled={loading}><FaSyncAlt/> {scanning?"Scanning…":"Scan storage"}</Action>:null}
+              {view==="games"&&!selectMode?<><div className="gm-native-control gm-header-select"><Dropdown selectedOption={disk} rgOptions={[{data:"all",label:"All storage"},...disks.map((d,i)=>({data:d.library,label:driveLabel(d)+" · "+(i+1)}))]} onChange={o=>{setDisk(String(o.data));setVisibleLimit(60);}}/></div><div className="gm-native-control gm-header-select"><Dropdown selectedOption={source} rgOptions={[{data:"all",label:"All sources"},{data:"steam",label:"Steam"},{data:"non_steam",label:"Non-Steam"},{data:"unknown",label:"Unknown source"}]} onChange={o=>setSource(o.data as GameType|"all")}/></div></>:null}
+              {!selectMode?<Action onClick={()=>{void refresh();}} disabled={loading}><FaSyncAlt/> {scanning?"Scanning…":"Scan"}</Action>:null}
             </div>
           </header>
           <ErrorBanner message={error} onDismiss={()=>setError("")}/>
           {notice?<div className="gm-banner"><FaInfoCircle style={{marginRight:7}}/>{notice}</div>:null}
 
+          {(view==="overview"||view==="games")&&!selectMode?<StorageStrip disks={disks} total={scan?.summary.bytes} potential={scan?.summary.candidate_bytes}/>:null}
+
           {view==="overview"&&<div>
-            <div className="gm-overview-top">
-              <div className="gm-card gm-storage">
-                <div className="gm-storage-head">
-                  <div><div className="gm-card-title">Disk usage</div></div>
-                  <div className="gm-native-control gm-select" aria-label="Storage drive">
-                    <Dropdown selectedOption={disk} rgOptions={[{data:"all",label:"Primary drive"},...disks.map((d,i)=>({data:d.library,label:"Drive "+(i+1)+" · "+d.library.split("/").pop()}))]}
-                      onChange={option=>setDisk(String(option.data))}/>
-                  </div>
-                </div>
-                <div className="gm-donut-line">
-                  <div className="gm-donut" style={{"--fill":`${usedPct}%`} as CSSProperties}>
-                    <div className="gm-donut-label"><strong>{activeDisk?`${usedPct}%`:"—"}</strong><small>Used</small></div>
-                  </div>
-                  <div className="gm-storage-values">
-                    <div><strong>{activeDisk?bytes(activeDisk.free):"—"}</strong><small>Free space</small></div>
-                    <div><strong>{activeDisk?bytes(activeDisk.used):"—"}</strong><small>Used space</small></div>
-                  </div>
-                </div>
-                <div className="gm-legend"><span>Total capacity</span><strong>{activeDisk?bytes(activeDisk.total):"Not scanned"}</strong></div>
-              </div>
-              <div className="gm-metrics"><h2>Game data</h2>
-                <Metric title="Compatdata" value={bytes(prefixTotal)} note="Proton prefix data"/>
-                <Metric title="Shader cache" value={bytes(shaderTotal)} note="Rebuildable graphics data"/>
-                <Metric title="Potential cleanup" value={bytes(potential)} note="Review before deletion" accent/>
-                <Metric title="Save backups" value={String(snapshots.length)} note="Saved snapshots"/>
-              </div>
+            <div className="gm-overview-metrics">
+              <Metric title="Compatdata" value={bytes(prefixTotal)} note="Proton prefix data"/>
+              <Metric title="Shader cache" value={bytes(shaderTotal)} note="Rebuildable graphics data"/>
+              <Metric title="Save backups" value={String(snapshots.length)} note="Saved snapshots"/>
             </div>
             {reviewCount>0?<div className="gm-review-banner">
               <div><strong>{reviewCount} {reviewCount===1?"game needs":"games need"} review</strong><small>Review uncertain entries before deleting data.</small></div>
@@ -722,24 +759,29 @@ export function ModernGameSweep(){
             <GameTable items={topGames} onOpen={openEntry} artEnabled={artEnabled} artRevision={artRevision}/>
           </div>}
 
-          {view==="games"&&<div>
-            {!selectMode?<Focusable className="gm-filters" flow-children="row">
-              <div className="gm-native-control gm-search"><TextField aria-label="Search games" placeholder="Search game title or AppID…" value={search} onChange={e=>setSearch(e.currentTarget.value)}/></div>
-              <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={status} rgOptions={[{data:"all",label:"All statuses"},{data:"installed",label:"Registered"},{data:"candidate",label:"Potential leftovers"},{data:"review",label:"Needs review"}]} onChange={o=>setStatus(o.data as Status|"all")}/></div>
-              <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={source} rgOptions={[{data:"all",label:"All sources"},{data:"steam",label:"Steam"},{data:"non_steam",label:"Non-Steam"},{data:"unknown",label:"Unknown source"}]} onChange={o=>setSource(o.data as GameType|"all")}/></div>
-              <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={sort} rgOptions={[{data:"size",label:"Largest first"},{data:"name",label:"Name A–Z"},{data:"status",label:"Status"}]} onChange={o=>setSort(String(o.data))}/></div>
-            </Focusable>:null}
-            <div className="gm-section-head gm-games-heading"><div><h2>{selectMode?"Select games":"Scan results"}</h2><small>{visible.length} of {all.length} entries{selectMode?" · A / tap to toggle":" · Y or hold a game to select multiple"}</small></div></div>
-            {selectMode?<Focusable className="gm-selection-bar" flow-children="row">
-              <div className="gm-selection-count"><strong>{selectedGames.length} selected</strong><small>{bytes(batchTotal)} · total game data</small></div>
-              <Action onClick={exitSelection}>Cancel</Action>
-              <Action kind="primary" disabled={loading||!selectedGames.length||!!scan?.missing_libraries?.length} onClick={reviewBatch}>Review cleanup</Action>
-            </Focusable>:null}
-            <GameTable items={visibleGames} onOpen={selectMode?toggleGame:openEntry} onHold={!selectMode?holdGame:undefined} onSelectionShortcut={selectionShortcut} onReviewShortcut={reviewShortcut} selected={selectMode?selected:undefined} artEnabled={artEnabled} artRevision={artRevision}/>
-            {visible.length>visibleLimit?<div className="gm-section-head">
-              <span className="gm-smallnote">Showing {Math.min(visibleLimit,visible.length)} of {visible.length} entries</span>
-              <Action onClick={()=>setVisibleLimit(v=>v+60)}>Show 60 more games</Action>
-            </div>:null}
+          {view==="games"&&<div className={"gm-focus-layout"+(selectMode?" selection-mode":"")}>
+            <div className="gm-focus-list" data-gs-focus-list="true">
+              {!selectMode?<Focusable className="gm-filters" flow-children="row">
+                <div className="gm-native-control gm-search"><TextField aria-label="Search games" placeholder="Search games" value={search} onChange={e=>setSearch(e.currentTarget.value)}/></div>
+                <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={status} rgOptions={[{data:"all",label:"All games"},{data:"installed",label:"Installed / registered"},{data:"candidate",label:"Potential leftovers"},{data:"review",label:"Needs review"}]} onChange={o=>setStatus(o.data as Status|"all")}/></div>
+                <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={sort} rgOptions={[{data:"size",label:"Size ↓"},{data:"name",label:"Name A–Z"},{data:"status",label:"Status"}]} onChange={o=>setSort(String(o.data))}/></div>
+              </Focusable>:null}
+              <div className="gm-focus-list-label"><span>{selectMode?"Select games · A / tap to toggle":visible.length+" of "+all.length+" games"}</span><span>Game data</span></div>
+              {selectMode?<Focusable className="gm-selection-bar" flow-children="row">
+                <div className="gm-selection-count"><strong>{selectedGames.length} selected</strong><small>{bytes(batchTotal)} · total game data</small></div>
+                <Action onClick={exitSelection}>Cancel</Action>
+                <Action kind="primary" disabled={loading||!selectedGames.length||!!scan?.missing_libraries?.length} onClick={reviewBatch}>Review cleanup</Action>
+              </Focusable>:null}
+              <GameTable items={visibleGames} onOpen={selectMode?toggleGame:openPreview} onPreview={selectMode?undefined:focusPreview} previewKey={selectMode?undefined:activePreviewKey}
+                onHold={!selectMode?holdGame:undefined} onSelectionShortcut={selectionShortcut} onReviewShortcut={reviewShortcut} onCancelShortcut={cancelShortcut} storageLabels={storageLabels} selected={selectMode?selected:undefined} artEnabled={artEnabled} artRevision={artRevision}/>
+              {visible.length>visibleLimit?<div className="gm-section-head">
+                <span className="gm-smallnote">Showing {Math.min(visibleLimit,visible.length)} of {visible.length} entries</span>
+                <Action onClick={()=>setVisibleLimit(v=>v+60)}>Show more games</Action>
+              </div>:null}
+            </div>
+            {!selectMode?<>{preview?<FocusDetails item={preview} artEnabled={artEnabled} artRevision={artRevision} loading={loading}
+              onCleanup={()=>beginCleanup(preview)} onBackup={()=>beginSave(preview)} onDetails={()=>openEntry(preview)}
+              storageLabel={disks.find(d=>d.library===preview.library)?driveLabel(disks.find(d=>d.library===preview.library)!):preview.library.split("/").pop()||"Storage"}/>:<div className="gm-focus-detail gm-empty">Select a game to see its data.</div>}</>:null}
           </div>}
 
           {view==="backups"&&<div>
@@ -772,7 +814,7 @@ export function ModernGameSweep(){
           {view==="settings"&&<div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.9 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">GameSweep v0.8.10 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:
@@ -1029,6 +1071,7 @@ export function ModernGameSweep(){
           </>:null}
         </Modal>:null}
       </main>
+      <footer className="gm-footer"><div><span className="gm-key">A</span>{selectMode?"Toggle":"Select"}<span className="gm-key">Y</span>{selectMode?"Exit selection":"Select games"}<span className="gm-key">B</span>Back / Exit{selectMode?<><span className="gm-key gm-start">START</span>Review</>:null}</div><div>{scan?.scanned_at?"Last scan: "+new Date(scan.scanned_at).toLocaleTimeString():"Not scanned"} <span className="gm-footer-sep">·</span> v0.8.10</div></footer>
     </div>
   </Focusable>;
 }

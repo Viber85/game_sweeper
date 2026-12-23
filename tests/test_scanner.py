@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from scanner import discover_libraries, scan, directory_bytes
+from scanner import discover_libraries, scan, directory_bytes, storage_kind
 
 
 class ScannerTests(unittest.TestCase):
@@ -41,6 +41,19 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(
             next(x for x in new["entries"] if x["id"] == "1091500")["name"],
             "Cyberpunk 2077")
+
+    def test_storage_labels_do_not_guess_sd_from_mount_name(self):
+        with patch("scanner.Path.resolve", side_effect=OSError("unavailable")):
+            self.assertEqual(storage_kind(Path("/run/media/deck/card/steamapps"), 1), "removable")
+            self.assertEqual(storage_kind(self.apps, 1), "internal")
+
+    def test_storage_labels_use_real_block_device(self):
+        with patch("scanner.Path.resolve", return_value=Path("/sys/devices/pci/nvme/nvme0n1/nvme0n1p2")):
+            self.assertEqual(storage_kind(self.apps, 1), "ssd")
+            self.assertEqual(storage_kind(Path("/run/media/deck/drive/steamapps"), 1), "removable")
+        with patch("scanner.Path.resolve", return_value=Path("/sys/devices/mmc_host/mmcblk0/mmcblk0p1")):
+            self.assertEqual(storage_kind(Path("/run/media/deck/card/steamapps"), 1), "microsd")
+            self.assertEqual(storage_kind(self.apps, 1), "internal")
 
     def test_external_library_unavailable_prevents_candidate(self):
         (self.apps / "libraryfolders.vdf").write_text(

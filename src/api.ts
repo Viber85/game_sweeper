@@ -23,6 +23,8 @@ export type Entry = {
 
 export type Disk = {
   library: string;
+  device_id?: string;
+  storage_kind?: "microsd"|"ssd"|"removable"|"internal"|"unknown";
   total: number;
   used: number;
   free: number;

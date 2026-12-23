@@ -37,6 +37,8 @@ jobs:
         run: node --experimental-strip-types tests/focus-navigation.mjs
       - name: Test native Steam uninstall dispatch
         run: node --experimental-strip-types tests/steam-uninstall.mjs
+      - name: Test Focus layout and launcher routing
+        run: node --experimental-strip-types tests/focus-layout.mjs
       - name: Typecheck frontend
         run: npm run typecheck
       - name: Build Decky frontend

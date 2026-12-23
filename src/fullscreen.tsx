@@ -14,6 +14,7 @@ import {
   browseSaveFolders, chooseSaveFolder, resetSaveFolder
 } from "./api";
 import type { Disk, Entry, Filter, ScanData, Tab, UpdateInfo, CleanupPreview, CleanupKind, GameType, SavePreview, SaveSnapshot, RestorePreview, BackupLocation, DirectoryBrowser, ManualSaveBrowser } from "./api";
+import { navigateGameSweep, STEAM_HOME_PATH } from "./navigation";
 import { style } from "./styles";
 import { useGameSweepGamepadFocus, focusGameSweepFirstButton } from "./focus";
 
@@ -197,16 +198,7 @@ function ItemList({ entries, selected, onSelect, onLookup, lookupBusy, maxRows, 
 }
 
 function exitFullscreen(): void {
-  Router.CloseSideMenus();
-  try {
-    Navigation.NavigateBack();
-  } catch {
-    try {
-      Navigation.Navigate("/library/home");
-    } catch {
-      Router.Navigate("/library/home");
-    }
-  }
+  navigateGameSweep(STEAM_HOME_PATH,Navigation,Router);
 }
 
 export function GameSweepFullScreen() {
@@ -246,6 +238,8 @@ export function GameSweepFullScreen() {
   const [problemGame, setProblemGame] = useState<Pick<Entry, "library" | "id"> | null>(null);
   const [saveProblem, setSaveProblem] = useState("");
   const [browserBusy, setBrowserBusy] = useState(false);
+  const exitBusy=busy||deleting||cleanupPreparing||saving||savePreparing||browserBusy||updateBusy||!!lookupBusy;
+  function safeExit(){if(!exitBusy){try{exitFullscreen();}catch(e){setError("Could not return to Steam Home: "+String(e));}}}
   useGameSweepGamepadFocus(screenRef,
     deletePreview !== null || backupPreview !== null || restorePreview !== null ||
     folderBrowser !== null || manualBrowser !== null || !!saveProblem);
@@ -681,13 +675,14 @@ export function GameSweepFullScreen() {
 
   return (
     <Focusable onCancelButton={() => {
+      if(exitBusy)return;
       if (folderBrowser) setFolderBrowser(null);
       else if (manualBrowser) setManualBrowser(null);
       else if (saveProblem) setSaveProblem("");
       else if (restorePreview) setRestorePreview(null);
       else if (backupPreview) setBackupPreview(null);
       else if (deletePreview) setDeletePreview(null);
-      else exitFullscreen();
+      else safeExit();
     }} style={{ width: "100%", height: "100%", minHeight: 0 }}>
       <style>{style}</style>
       <div className="gs-screen" ref={screenRef}>
@@ -710,7 +705,7 @@ export function GameSweepFullScreen() {
           </div>
           <div className="gs-sidebar-bottom">
             <div style={{ marginBottom: 10 }}>Game Mode · Storage Manager</div>
-            <ButtonItem layout="below" onClick={exitFullscreen}>
+            <ButtonItem layout="below" onClick={safeExit} disabled={exitBusy}>
               <FaArrowLeft style={{ marginRight: 6 }} />Exit fullscreen
             </ButtonItem>
           </div>
@@ -721,7 +716,7 @@ export function GameSweepFullScreen() {
               <h1 className="gs-title">GameSweep <span style={{ color: "#6f859f" }}>/</span> {title}</h1>
               <div className="gs-subtitle">Compatdata and shader cache overview for SteamOS</div>
             </div>
-            <div className="gs-right-tag">Game Mode · v0.7.0</div>
+            <div className="gs-right-tag">Game Mode · v0.8.10</div>
           </header>
 
           {!!error && <div className="gs-note"><FaExclamationTriangle style={{ marginRight: 8 }} />{error}</div>}

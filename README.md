@@ -1,4 +1,8 @@
-# GameSweep v0.8.9
+# GameSweep v0.8.10
+
+## v0.8.10 — Focus interface and reliable exit
+
+Graphite fullscreen layout with compact navigation, per-filesystem usage rings, split Games list and selected-game details, explicit Exit app and B Back / Exit. Open GameSweep from its Decky panel button; mounting the panel no longer automatically opens the fullscreen route. Both modern and classic exit return to Steam Home without unloading the plugin. An active operation is allowed to finish before exiting. Existing cleanup confirmations, backup/restore, manual save folders, batch selection, native uninstall and classic fallback remain. The layout and controls require physical SteamOS testing.
 
 ## v0.8.9 — Steam Uninstall & Cleanup
 
@@ -61,7 +65,7 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 
 ## Previously available features
 
-- Selecting GameSweep from Decky's Quick Access menu **opens the fullscreen route directly**. There is no separate "Open fullscreen" button.
+- The Decky panel provides an explicit Open GameSweep button; exit returns to Steam Home without disabling the plugin.
 - Every scan result is labelled **Steam**, **Non-Steam**, or **Unknown source**, with source filters alongside status filters.
 - Active Steam game manifests and Non-Steam `shortcuts.vdf` entries determine type. The last verified type is cached for use after uninstall/removal; unknown numbers are **never** guessed to be Non-Steam merely because they are large.
 - **Installed-game data can be deleted too**, but only with an explicit installed-game override and two separate on-screen acknowledgements. The Python backend requires a different, stronger confirmation token for installed entries.
@@ -72,9 +76,9 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 ## Installation
 
 1. Install Decky Loader on SteamOS.
-2. Download **GameSweep-v0.8.9.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
+2. Download **GameSweep-v0.8.10.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
 3. In Decky developer settings, select **Install Plugin from ZIP File** and choose the downloaded release ZIP.
-4. Select GameSweep in the Decky menu; it automatically enters fullscreen.
+4. Select GameSweep in the Decky menu and press Open GameSweep.
 5. Open **Settings → Check for updates** to check GitHub Releases for future versions.
 
 Use the **Release asset ZIP**, not GitHub's automatically generated source ZIP.

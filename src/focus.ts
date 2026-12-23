@@ -142,7 +142,21 @@ export function useGameSweepGamepadFocus(rootRef:RefObject<HTMLDivElement|null>,
         if(direction==="up"||direction==="down")next=side[side.indexOf(focused)+(direction==="up"?-1:1)];
         else if(direction==="right")next=content[0];
       }else if(content.includes(focused)){
-        next=nextSpatial(focused,content,direction);
+        const list=root.querySelector(".gm-focus-list");
+        const detail=root.querySelector(".gm-focus-detail");
+        const row=focused.closest("[data-game-key]");
+        const inDetail=!!detail?.contains(focused);
+        const inList=!!list?.contains(focused);
+        if(row&&inList&&detail&&direction==="right"){
+          next=controls(detail)[0];
+        }else if(inDetail&&detail){
+          next=nextSpatial(focused,controls(detail),direction);
+          if(!next&&direction==="left")next=list?.querySelector<HTMLElement>(".gm-preview-selected .DialogButton")||controls(list)[0];
+          if(!next&&direction==="up")next=nextSpatial(focused,content.filter(el=>!list?.contains(el)&&!detail.contains(el)||el===focused),direction);
+        }else{
+          const sameZone=detail?content.filter(el=>!detail.contains(el)):content;
+          next=nextSpatial(focused,sameZone,direction);
+        }
         if(!next&&direction==="left")next=root.querySelector<HTMLElement>(ACTIVE)||side[0];
       }
     }

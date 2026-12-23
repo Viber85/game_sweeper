@@ -18,7 +18,7 @@ from shortcuts import collect_shortcuts
 
 VALUE = re.compile(r'"([^"\\]+)"\s+"((?:\\.|[^"\\])*)"')
 MAX_CACHE_ENTRIES = 30000
-VERSION = "0.8.9"
+VERSION = "0.8.10"
 
 
 def vdf_pairs(text: str):
@@ -157,6 +157,27 @@ def directory_bytes(folder: Path) -> int:
     return total
 
 
+def storage_kind(path: Path, device: int) -> str:
+    """Best-effort device label; never assume a removable mount is a microSD."""
+    removable_mount = str(path).startswith(("/run/media/", "/media/", "/mnt/"))
+    try:
+        block = Path(f"/sys/dev/block/{os.major(device)}:{os.minor(device)}").resolve(strict=True)
+        parts = [part.lower() for part in block.parts]
+        if any("mmcblk" in part for part in parts):
+            return "microsd" if removable_mount else "internal"
+        if any(part.startswith("usb") for part in parts) or removable_mount:
+            return "removable"
+        if any(part.startswith("nvme") for part in parts):
+            return "ssd"
+    except (OSError, ValueError):
+        pass
+    if removable_mount:
+        return "removable"
+    if "/.local/share/Steam/" in str(path) or "/.steam/" in str(path):
+        return "internal"
+    return "unknown"
+
+
 def scan(home: Path, cache_file: Path, *,
          selection: tuple[str, str] | None = None,
          measure: bool = True) -> dict[str, Any]:
@@ -283,7 +304,10 @@ def scan(home: Path, cache_file: Path, *,
     for apps in libraries if selection is None else []:
         try:
             usage = disk_usage(apps)
+            device = apps.stat().st_dev
             disks.append({
+                "device_id": str(device),
+                "storage_kind": storage_kind(apps, device),
                 "library": str(apps.parent),
                 "total": usage.total,
                 "used": usage.used,
