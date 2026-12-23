@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {diskUsage,uniqueDisks,driveLabel,selectedPreview} from "../src/focusLayout.ts";
+import {diskUsage,uniqueDisks,driveLabel,selectedPreview,driveBreakdowns,sumTracked,trackedShare} from "../src/focusLayout.ts";
 import {navigateGameSweep,GAME_SWEEP_PATH,STEAM_HOME_PATH} from "../src/navigation.ts";
 import {readFileSync} from "node:fs";
 
@@ -17,6 +17,28 @@ assert.deepEqual(uniqueDisks([d,{...d,library:"/home/deck/other"},e]),[d,e]);
 assert.equal(driveLabel(d),"Internal SSD");
 assert.equal(driveLabel(e),"microSD");
 assert.equal(driveLabel({...e,storage_kind:"removable"}),"Removable drive");
+const sameDevice={...d,library:"/home/deck/Other"};
+const samples=[
+  {library:d.library,id:"42",prefix_bytes:150,shader_bytes:50},
+  {library:sameDevice.library,id:"42",prefix_bytes:80,shader_bytes:20},
+  {library:e.library,id:"42",prefix_bytes:60,shader_bytes:40},
+  {library:"/offline",id:"7",prefix_bytes:12,shader_bytes:3}
+];
+const grouped=driveBreakdowns([d,sameDevice,e],samples);
+assert.deepEqual(grouped.drives.map(x=>x.tracked),[{compat:230,shader:70},{compat:60,shader:40}]);
+assert.deepEqual(grouped.unmapped,{compat:12,shader:3});
+assert.deepEqual(sumTracked([...samples,samples[0]]),{compat:302,shader:113});
+assert.equal(trackedShare({compat:3,shader:1}),75);
+assert.equal(trackedShare({compat:0,shader:1}),0);
+assert.equal(trackedShare({compat:0,shader:0}),null);
+assert.deepEqual(sumTracked([{library:"x",id:"1",prefix_bytes:-1,shader_bytes:NaN}]),{compat:0,shader:0});
+assert.deepEqual(driveBreakdowns([d,e],[]).drives.map(x=>x.tracked),[{compat:0,shader:0},{compat:0,shader:0}]);
+const css=readFileSync(new URL("../src/modernStyles.ts",import.meta.url),"utf8");
+assert.match(css,/\.gm-list-scroll\{[^}]*overflow-y:auto/);
+assert.match(css,/\.gm-page\{height:100%;min-height:0;overflow:hidden/);
+const manifest=JSON.parse(readFileSync(new URL("../plugin.json",import.meta.url),"utf8"));
+assert.equal(manifest.name,"GameSweep","legacy manifest ID remains stable for in-place updates");
+
 
 let calls=[];
 let router={CloseSideMenus(){calls.push("close");},Navigate(path){calls.push("fallback:"+path)}};
@@ -29,7 +51,7 @@ calls=[];
 navigateGameSweep(STEAM_HOME_PATH,{Navigate:path=>calls.push(path)},{...router,CloseSideMenus(){throw Error("unavailable");}});
 assert.deepEqual(calls,["/library/home"]);
 const launcher=readFileSync(new URL("../src/index.tsx",import.meta.url),"utf8");
-assert.match(launcher,/onClick=\{open\}>Open GameSweep/);
+assert.match(launcher,/onClick=\{open\}>Open \{APP_NAME\}/);
 assert.doesNotMatch(launcher,/useEffect|setTimeout/);
 const modern=readFileSync(new URL("../src/modern.tsx",import.meta.url),"utf8");
 assert.match(modern,/onGamepadFocus=\{\(\)=>onPreview\?\.\(entry\)\}/);

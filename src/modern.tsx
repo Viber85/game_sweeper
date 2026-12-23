@@ -23,7 +23,9 @@ import type {
 } from "./api";
 import { getSteamURL, openSteamUninstall } from "./steamUninstall";
 import { navigateGameSweep, STEAM_HOME_PATH } from "./navigation";
-import { selectedPreview, diskUsage, uniqueDisks, driveLabel } from "./focusLayout";
+import { selectedPreview, diskUsage, driveBreakdowns, sumTracked, trackedShare, driveLabel } from "./focusLayout";
+import type { TrackedBytes } from "./focusLayout";
+import { APP_NAME, APP_VERSION, UninstallKitIcon } from "./brand";
 import { modernStyle } from "./modernStyles";
 import { GameArtwork } from "./GameArtwork";
 import { getArtworkSettings,setArtworkEnabled,setArtworkKey,clearArtworkCache,resetArtworkMemory } from "./artwork";
@@ -68,7 +70,7 @@ function Action({children,onClick,kind="secondary",disabled=false,drawerAction}:
   disabled?:boolean;drawerAction?:DrawerAction;
 }){
   return <div className={"gm-"+kind} data-gs-drawer-action={drawerAction}>
-    <ButtonItem layout="below" disabled={disabled} onClick={onClick}>{children}</ButtonItem>
+    <DialogButton disabled={disabled} onClick={onClick}>{children}</DialogButton>
   </div>;
 }
 
@@ -146,23 +148,57 @@ function Metric({title,value,note,accent=false}:{
   </div>;
 }
 
-function DriveMeter({disk}:{disk:Disk}){
-  const pct=diskUsage(disk);
-  return <div className="gm-drive-meter" title={disk.library}>
-    <svg viewBox="0 0 64 64" aria-label={pct===null?"Usage unavailable":Math.round(pct)+" percent used"}>
-      <circle cx="32" cy="32" r="26" fill="none" stroke="var(--gm-line)" strokeWidth="5"/>
-      {pct!==null?<circle cx="32" cy="32" r="26" fill="none" stroke="var(--gm-accent)" strokeWidth="5" pathLength="100" strokeDasharray={pct+" "+(100-pct)} transform="rotate(-90 32 32)"/>:null}
-      <text x="32" y="30" textAnchor="middle" fill="var(--gm-text)" fontSize="13" fontWeight="700">{pct===null?"—":Math.round(pct)+"%"}</text>
-      <text x="32" y="41" textAnchor="middle" fill="var(--gm-muted)" fontSize="9">used</text>
-    </svg>
-    <div className="gm-drive-copy"><span>{driveLabel(disk)}</span><strong>{pct===null?"—":bytes(disk.free)+" free"}</strong><small>{pct===null?"Capacity unavailable":"of "+bytes(disk.total)}</small></div>
+function DataLegend({tracked}:{tracked:TrackedBytes}){
+  return <div className="gm-data-legend">
+    <span><i className="gm-data-swatch compat"/>Compatdata</span><strong>{bytes(tracked.compat)}</strong>
+    <span><i className="gm-data-swatch shader"/>Shaders</span><strong>{bytes(tracked.shader)}</strong>
   </div>;
 }
-function StorageStrip({disks,total,potential}:{disks:Disk[];total:number|undefined;potential:number|undefined}){
+function DriveMeter({disk,tracked}:{disk:Disk;tracked:TrackedBytes}){
+  const pct=diskUsage(disk),share=trackedShare(tracked);
+  const arc=(r:number,width:number,length:number,offset:number,color:string)=><circle cx="32" cy="32" r={r} fill="none" stroke={color} strokeWidth={width} pathLength="100" strokeDasharray={length+" "+(100-length)} strokeDashoffset={-offset} transform="rotate(-90 32 32)"/>;
+  const description=(pct===null?"Disk usage unavailable":Math.round(pct)+" percent disk used")+
+    ". Inner ring: "+bytes(tracked.compat)+" compatdata; "+bytes(tracked.shader)+" shader cache.";
+  return <div className="gm-drive-meter" title={disk.library}>
+    <div className="gm-drive-head">
+      <svg viewBox="0 0 64 64" role="img" aria-label={description}>
+        <circle cx="32" cy="32" r="29" fill="none" stroke="var(--gm-disk-free)" strokeWidth="4"/>
+        {pct!==null&&pct>0?arc(29,4,pct,0,"var(--gm-disk-used)"):null}
+        <circle cx="32" cy="32" r="21" fill="none" stroke="var(--gm-disk-free)" strokeWidth="6"/>
+        {share!==null&&share>0?arc(21,6,share,0,"var(--gm-compat)"):null}
+        {share!==null&&share<100?arc(21,6,100-share,share,"var(--gm-shader)"):null}
+        <text x="32" y="34" textAnchor="middle" fill="var(--gm-text)" fontSize="13" fontWeight="700">{pct===null?"—":Math.round(pct)+"%"}</text>
+        <text x="32" y="42" textAnchor="middle" fill="var(--gm-muted)" fontSize="7.5">used</text>
+      </svg>
+      <div className="gm-drive-copy"><span>{driveLabel(disk)}</span><strong>{pct===null?"—":bytes(disk.free)+" free"}</strong><small>{pct===null?"Capacity unavailable":"of "+bytes(disk.total)}</small></div>
+    </div>
+    <DataLegend tracked={tracked}/>
+  </div>;
+}
+function StorageStrip({disks,entries,potential,scanned}:{disks:Disk[];entries:Entry[];potential:number|undefined;scanned:boolean}){
+  const {drives,unmapped}=useMemo(()=>driveBreakdowns(disks,entries),[disks,entries]);
+  const aggregate=useMemo(()=>sumTracked(entries),[entries]);
+  const share=trackedShare(aggregate);
+  const [offset,setOffset]=useState(0);
+  const start=Math.min(offset,Math.max(0,drives.length-2));
   return <section className="gm-storage-strip" aria-label="Storage summary">
-    <div className="gm-drive-group">{uniqueDisks(disks).map(d=><DriveMeter key={d.device_id||d.library} disk={d}/>)}{!disks.length?<div className="gm-note">Storage not available. Run a scan.</div>:null}</div>
-    <div className="gm-strip-metric"><small>Total game data</small><strong>{total===undefined?"—":bytes(total)}</strong></div>
-    <div className="gm-strip-metric"><small>Potential cleanup</small><strong>{potential===undefined?"—":bytes(potential)}</strong></div>
+    <div className={"gm-drive-group"+(drives.length===1?" single":"")}>
+      {drives.slice(start,start+2).map(d=><DriveMeter key={d.disk.device_id||d.disk.library} disk={d.disk} tracked={d.tracked}/>)}
+      {!drives.length?<div className="gm-note gm-drive-meter">Storage not available. Run a scan.</div>:null}
+      {drives.length>2?<Focusable className="gm-drive-pages" flow-children="row">
+        <DialogButton aria-label="Previous drives" disabled={start===0} onClick={()=>setOffset(Math.max(0,start-2))}>‹</DialogButton>
+        <span>{start+1}–{Math.min(start+2,drives.length)} of {drives.length}</span>
+        <DialogButton aria-label="Next drives" disabled={start+2>=drives.length} onClick={()=>setOffset(Math.min(drives.length-2,start+2))}>›</DialogButton>
+      </Focusable>:null}
+    </div>
+    <div className="gm-strip-metric gm-tracked-total"><small>Total compatdata + shaders</small><strong>{scanned?bytes(aggregate.compat+aggregate.shader):"—"}</strong>
+      <div className="gm-focus-breakdown-bar" aria-hidden="true"><span style={{width:(share??0)+"%"}}/><span style={{width:(share===null?0:100-share)+"%"}}/></div>
+      {scanned?<DataLegend tracked={aggregate}/>:null}
+    </div>
+    <div className="gm-strip-metric gm-potential"><small>Potential cleanup</small><strong>{potential===undefined?"—":bytes(potential)}</strong><small>Review before deleting</small>
+      <div className="gm-disk-legend"><span><i className="gm-data-swatch disk"/>Outer: disk used / free</span><span><i className="gm-data-swatch compat"/><i className="gm-data-swatch shader"/>Inner: compatdata / shaders</span></div>
+      {unmapped.compat+unmapped.shader>0?<small title="Some scanned entries could not be matched to a disk">Unmapped: {bytes(unmapped.compat+unmapped.shader)}</small>:null}
+    </div>
   </section>;
 }
 function FocusDetails({item,artEnabled,artRevision,loading,onCleanup,onBackup,onDetails,storageLabel}:{
@@ -175,7 +211,7 @@ function FocusDetails({item,artEnabled,artRevision,loading,onCleanup,onBackup,on
     <h2>{item.name}</h2><div className="gm-focus-meta"><Source value={item.game_type}/><span>· {storageLabel}</span><Badge entry={item}/></div>
     <div className="gm-focus-total"><span>Local game data</span><strong>{bytes(total)}</strong></div>
     <div className="gm-focus-breakdown-bar" aria-hidden="true"><span style={{width:prefix+"%"}}/><span style={{width:(total?100-prefix:0)+"%"}}/></div>
-    <div className="gm-focus-breakdown-row"><span><i/>Proton prefix</span><strong>{bytes(item.prefix_bytes)}</strong></div>
+    <div className="gm-focus-breakdown-row"><span><i/>Compatdata / Proton prefix</span><strong>{bytes(item.prefix_bytes)}</strong></div>
     <div className="gm-focus-breakdown-row shader"><span><i/>Shader cache</span><strong>{bytes(item.shader_bytes)}</strong></div>
     <Focusable className="gm-focus-actions" flow-children="row">
       <Action kind="primary" disabled={loading} onClick={onCleanup}><FaBroom/> Cleanup options</Action>
@@ -215,6 +251,7 @@ function ErrorBanner({message,onDismiss}:{message:string;onDismiss:()=>void}){
 export function ModernGameSweep(){
   const rootRef=useRef<HTMLDivElement>(null);
   const mainRef=useRef<HTMLElement>(null);
+  const listRef=useRef<HTMLDivElement>(null);
   const [view,setView]=useState<View>("overview");
   const [scan,setScan]=useState<ScanData|null>(null);
   const [busy,setBusy]=useState(false);
@@ -265,7 +302,9 @@ export function ModernGameSweep(){
 
   useEffect(()=>{
     const t=window.setTimeout(()=>{
-      if(rootRef.current)focusGameSweepFirstButton(rootRef.current,".gs-nav .DialogButton");
+      const root=rootRef.current;
+      if(root&&!root.contains(root.ownerDocument.activeElement)&&!root.querySelector(".gpfocus"))
+        focusGameSweepFirstButton(root,".gs-nav .DialogButton");
     },250);
     return ()=>window.clearTimeout(t);
   },[]);
@@ -346,7 +385,8 @@ export function ModernGameSweep(){
     if(busyRef.current)return;
     if(page!=="games"){setSelectMode(false);setSelected(new Set());}
     setView(page);setEntry(null);setNotice("");setError("");setVisibleLimit(60);
-    mainRef.current?.scrollTo({top:0,behavior:"auto"});
+    mainRef.current?.querySelector(".gm-page-content")?.scrollTo({top:0,behavior:"auto"});
+    listRef.current?.scrollTo({top:0,behavior:"auto"});
     if(page==="backups"){void loadBackups();void loadLocation();}
   }
 
@@ -389,6 +429,7 @@ export function ModernGameSweep(){
       (!query||item.name.toLowerCase().includes(query)||item.id.includes(search))
     ).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="status"?a.status.localeCompare(b.status):b.bytes-a.bytes);
   },[scan,disk,status,source,search,sort]);
+  useEffect(()=>{listRef.current?.scrollTo({top:0,behavior:"auto"});},[disk,status,source,search,sort]);
   const visibleGames=useMemo(()=>visible.slice(0,visibleLimit),[visible,visibleLimit]);
   const preview=selectedPreview(visibleGames,previewKey);
   const activePreviewKey=preview?gameKey(preview):"";
@@ -481,12 +522,8 @@ export function ModernGameSweep(){
   const topGames=useMemo(()=>(scan?.entries||[]).slice(0,5),[scan]);
   const disks=scan?.disks||[];
   const storageLabels=useMemo(()=>new Map((scan?.disks||[]).map(d=>[d.library,driveLabel(d).replace("Internal SSD","SSD").replace("Internal storage","Internal")])),[scan]);
-  const totals=useMemo(()=>{
-    let prefixTotal=0,shaderTotal=0;
-    for(const item of scan?.entries||[]){prefixTotal+=item.prefix_bytes;shaderTotal+=item.shader_bytes;}
-    return {prefixTotal,shaderTotal};
-  },[scan]);
-  const {prefixTotal,shaderTotal}=totals;
+  const totals=useMemo(()=>sumTracked(scan?.entries||[]),[scan]);
+  const {compat:prefixTotal,shader:shaderTotal}=totals;
   const reviewCount=scan?.summary.review??0;
   const loading=scanning||busy;
 
@@ -711,38 +748,35 @@ export function ModernGameSweep(){
     <div ref={rootRef} className="gm-shell">
       <style>{modernStyle}</style>
       <aside className="gm-rail" inert={!!entry||!!dialog} aria-hidden={entry||dialog?true:undefined}>
-        <div className="gm-brand" aria-label="GameSweep"><span className="gm-logo"><FaBroom/></span></div>
+        <div className="gm-brand" aria-label={APP_NAME}><span className="gm-logo"><UninstallKitIcon/></span><strong>{APP_NAME}</strong></div>
         <Focusable className="gs-nav gm-nav" flow-children="column" role="navigation">
           {SECTIONS.map(section=><div className={"gm-nav-item"+(view===section.id?" active gs-active":"")} key={section.id}>
-            <ButtonItem layout="below" onClick={()=>navigate(section.id)}>
-              {section.icon}<span>{section.label}</span>
-
-            </ButtonItem>
+            <DialogButton onClick={()=>navigate(section.id)}>{section.icon}<span>{section.label}</span></DialogButton>
           </div>)}
           <div className="gm-nav-item gm-exit">
-            <ButtonItem layout="below" disabled={loading||artBusy||updateLoading} onClick={requestExit}><FaSignOutAlt/><span>Exit app</span></ButtonItem>
+            <DialogButton disabled={loading||artBusy||updateLoading} onClick={requestExit}><FaSignOutAlt/><span>Exit app</span></DialogButton>
           </div>
         </Focusable>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
-        <div inert={!!entry||!!dialog} aria-hidden={entry||dialog?true:undefined}>
+        <div className="gm-page" inert={!!entry||!!dialog} aria-hidden={entry||dialog?true:undefined}>
         <Focusable className="gm-inner" flow-children="column">
           <header className="gm-header">
             <div>
-              <span className="gm-brand-sub">GameSweep</span><h1>{view==="overview"?"Overview":view==="games"?"Games":view==="backups"?"Save Backups":"Settings"}</h1>
+              <h1>{view==="overview"?"Overview":view==="games"?"Games":view==="backups"?"Save Backups":"Settings"}</h1>
 
             </div>
             <div className="gm-header-actions">
               {view==="games"&&!selectMode?<><div className="gm-native-control gm-header-select"><Dropdown selectedOption={disk} rgOptions={[{data:"all",label:"All storage"},...disks.map((d,i)=>({data:d.library,label:driveLabel(d)+" · "+(i+1)}))]} onChange={o=>{setDisk(String(o.data));setVisibleLimit(60);}}/></div><div className="gm-native-control gm-header-select"><Dropdown selectedOption={source} rgOptions={[{data:"all",label:"All sources"},{data:"steam",label:"Steam"},{data:"non_steam",label:"Non-Steam"},{data:"unknown",label:"Unknown source"}]} onChange={o=>setSource(o.data as GameType|"all")}/></div></>:null}
-              {!selectMode?<Action onClick={()=>{void refresh();}} disabled={loading}><FaSyncAlt/> {scanning?"Scanning…":"Scan"}</Action>:null}
+              {!selectMode?<Action kind="primary" onClick={()=>{void refresh();}} disabled={loading}><FaSyncAlt/> {scanning?"Scanning…":"Scan"}</Action>:null}
             </div>
           </header>
           <ErrorBanner message={error} onDismiss={()=>setError("")}/>
           {notice?<div className="gm-banner"><FaInfoCircle style={{marginRight:7}}/>{notice}</div>:null}
 
-          {(view==="overview"||view==="games")&&!selectMode?<StorageStrip disks={disks} total={scan?.summary.bytes} potential={scan?.summary.candidate_bytes}/>:null}
+          {(view==="overview"||view==="games")&&!selectMode?<StorageStrip disks={disks} entries={all} scanned={scan!==null} potential={scan?.summary.candidate_bytes}/>:null}
 
-          {view==="overview"&&<div>
+          {view==="overview"&&<div className="gm-page-content">
             <div className="gm-overview-metrics">
               <Metric title="Compatdata" value={bytes(prefixTotal)} note="Proton prefix data"/>
               <Metric title="Shader cache" value={bytes(shaderTotal)} note="Rebuildable graphics data"/>
@@ -759,32 +793,33 @@ export function ModernGameSweep(){
             <GameTable items={topGames} onOpen={openEntry} artEnabled={artEnabled} artRevision={artRevision}/>
           </div>}
 
-          {view==="games"&&<div className={"gm-focus-layout"+(selectMode?" selection-mode":"")}>
-            <div className="gm-focus-list" data-gs-focus-list="true">
-              {!selectMode?<Focusable className="gm-filters" flow-children="row">
+          {view==="games"&&!selectMode?<Focusable className="gm-filters gm-fixed-filters" flow-children="row">
                 <div className="gm-native-control gm-search"><TextField aria-label="Search games" placeholder="Search games" value={search} onChange={e=>setSearch(e.currentTarget.value)}/></div>
                 <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={status} rgOptions={[{data:"all",label:"All games"},{data:"installed",label:"Installed / registered"},{data:"candidate",label:"Potential leftovers"},{data:"review",label:"Needs review"}]} onChange={o=>setStatus(o.data as Status|"all")}/></div>
                 <div className="gm-native-control gm-filter-select"><Dropdown selectedOption={sort} rgOptions={[{data:"size",label:"Size ↓"},{data:"name",label:"Name A–Z"},{data:"status",label:"Status"}]} onChange={o=>setSort(String(o.data))}/></div>
+              <div className="gm-scan-state" role="status"><i className={scanning?"pending":scan?"ready":""}/>{scanning?"Scanning…":scan?"Scan complete":"Not scanned"}</div>
               </Focusable>:null}
-              <div className="gm-focus-list-label"><span>{selectMode?"Select games · A / tap to toggle":visible.length+" of "+all.length+" games"}</span><span>Game data</span></div>
+          {view==="games"&&<div className={"gm-focus-layout"+(selectMode?" selection-mode":"")}>
+            <div className="gm-focus-list" data-gs-focus-list="true">
+              <div className="gm-focus-list-label"><span>{selectMode?"Select games · A / tap to toggle":visible.length+" of "+all.length+" games"}</span><span>Tracked data</span></div>
               {selectMode?<Focusable className="gm-selection-bar" flow-children="row">
                 <div className="gm-selection-count"><strong>{selectedGames.length} selected</strong><small>{bytes(batchTotal)} · total game data</small></div>
                 <Action onClick={exitSelection}>Cancel</Action>
                 <Action kind="primary" disabled={loading||!selectedGames.length||!!scan?.missing_libraries?.length} onClick={reviewBatch}>Review cleanup</Action>
               </Focusable>:null}
-              <GameTable items={visibleGames} onOpen={selectMode?toggleGame:openPreview} onPreview={selectMode?undefined:focusPreview} previewKey={selectMode?undefined:activePreviewKey}
+              <div className="gm-list-scroll" ref={listRef}><GameTable items={visibleGames} onOpen={selectMode?toggleGame:openPreview} onPreview={selectMode?undefined:focusPreview} previewKey={selectMode?undefined:activePreviewKey}
                 onHold={!selectMode?holdGame:undefined} onSelectionShortcut={selectionShortcut} onReviewShortcut={reviewShortcut} onCancelShortcut={cancelShortcut} storageLabels={storageLabels} selected={selectMode?selected:undefined} artEnabled={artEnabled} artRevision={artRevision}/>
               {visible.length>visibleLimit?<div className="gm-section-head">
                 <span className="gm-smallnote">Showing {Math.min(visibleLimit,visible.length)} of {visible.length} entries</span>
                 <Action onClick={()=>setVisibleLimit(v=>v+60)}>Show more games</Action>
-              </div>:null}
+              </div>:null}</div>
             </div>
             {!selectMode?<>{preview?<FocusDetails item={preview} artEnabled={artEnabled} artRevision={artRevision} loading={loading}
               onCleanup={()=>beginCleanup(preview)} onBackup={()=>beginSave(preview)} onDetails={()=>openEntry(preview)}
               storageLabel={disks.find(d=>d.library===preview.library)?driveLabel(disks.find(d=>d.library===preview.library)!):preview.library.split("/").pop()||"Storage"}/>:<div className="gm-focus-detail gm-empty">Select a game to see its data.</div>}</>:null}
           </div>}
 
-          {view==="backups"&&<div>
+          {view==="backups"&&<div className="gm-page-content">
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
                 <div><div className="gm-card-title">Backup destination</div>
@@ -811,10 +846,10 @@ export function ModernGameSweep(){
             </div>
           </div>}
 
-          {view==="settings"&&<div>
+          {view==="settings"&&<div className="gm-page-content">
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.10 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">{APP_NAME} v{APP_VERSION}</div><div className="gm-note">Fullscreen interface · GameSweep upgrade</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:
@@ -847,7 +882,7 @@ export function ModernGameSweep(){
             </div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">Classic interface</div><div className="gm-note">Return to the previous GameSweep UI if this test layout causes issues</div></div>
+                <div><div className="gm-card-title">Classic interface</div><div className="gm-note">Return to the classic UI if the new layout causes issues</div></div>
                 <Action onClick={()=>Navigation.Navigate("/gamesweep-classic")}>Open classic UI</Action>
               </div>
             </div>
@@ -1040,7 +1075,7 @@ export function ModernGameSweep(){
             <div className="gm-modal-actions"><Action kind="primary" onClick={()=>doRestore(dialog.preview)} disabled={busy||!ack}>Restore these saves</Action></div>
           </>:null}
           {dialog.kind==="storagePicker"?<>
-            <p>Choose a storage folder. GameSweep creates a save-backups subfolder inside it.</p>
+            <p>Choose a storage folder. UninstallKit creates a save-backups subfolder inside it.</p>
             <div className="gm-modal-rows"><span>{dialog.browser.path||"Storage locations"}</span>
               <small>{dialog.browser.free?bytes(dialog.browser.free)+" available":""}</small></div>
             <div className="gm-folder-list">
@@ -1071,7 +1106,7 @@ export function ModernGameSweep(){
           </>:null}
         </Modal>:null}
       </main>
-      <footer className="gm-footer"><div><span className="gm-key">A</span>{selectMode?"Toggle":"Select"}<span className="gm-key">Y</span>{selectMode?"Exit selection":"Select games"}<span className="gm-key">B</span>Back / Exit{selectMode?<><span className="gm-key gm-start">START</span>Review</>:null}</div><div>{scan?.scanned_at?"Last scan: "+new Date(scan.scanned_at).toLocaleTimeString():"Not scanned"} <span className="gm-footer-sep">·</span> v0.8.10</div></footer>
+      <footer className="gm-footer"><div><span className="gm-key">A</span>{selectMode?"Toggle":"Select"}<span className="gm-key">Y</span>{selectMode?"Exit selection":"Select games"}<span className="gm-key">B</span>Back / Exit{selectMode?<><span className="gm-key gm-start">START</span>Review</>:null}</div><div>{scan?.scanned_at?"Last scan: "+new Date(scan.scanned_at).toLocaleTimeString():"Not scanned"} <span className="gm-footer-sep">·</span> v{APP_VERSION}</div></footer>
     </div>
   </Focusable>;
 }

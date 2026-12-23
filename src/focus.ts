@@ -68,7 +68,15 @@ function currentIn(pool:HTMLElement[],source:Element|null):HTMLElement|undefined
 function nextSpatial(current:HTMLElement,pool:HTMLElement[],direction:Direction):HTMLElement|undefined{
   return pool[directionalIndex(pool.map(el=>el.getBoundingClientRect()),pool.indexOf(current),direction)];
 }
+function revealListRow(el:HTMLElement){
+  const scroll=el.closest<HTMLElement>(".gm-list-scroll");
+  if(!scroll)return;
+  const target=el.getBoundingClientRect(), box=scroll.getBoundingClientRect();
+  if(target.top<box.top)scroll.scrollTop+=target.top-box.top-2;
+  else if(target.bottom>box.bottom)scroll.scrollTop+=target.bottom-box.bottom+2;
+}
 function moveTo(el:HTMLElement,button:number,keyboard=false):boolean{
+  revealListRow(el);
   if(nativeFocus(el,button)){el.scrollIntoView({block:"nearest",inline:"nearest"});return true;}
   // Browser focus is an actual fallback for keyboard, not proof of gamepad focus.
   if(keyboard){
@@ -147,7 +155,12 @@ export function useGameSweepGamepadFocus(rootRef:RefObject<HTMLDivElement|null>,
         const row=focused.closest("[data-game-key]");
         const inDetail=!!detail?.contains(focused);
         const inList=!!list?.contains(focused);
-        if(row&&inList&&detail&&direction==="right"){
+        if(row&&inList&&(direction==="up"||direction==="down")){
+          const rows=controls(list).filter(el=>!!el.closest("[data-game-key]"));
+          next=rows[rows.indexOf(focused)+(direction==="up"?-1:1)];
+          if(!next&&direction==="up")next=nextSpatial(focused,content.filter(el=>!list?.contains(el)&&!detail?.contains(el)||el===focused),direction);
+          if(!next&&direction==="down")next=controls(list).find(el=>!el.closest("[data-game-key]")&&el.getBoundingClientRect().top>focused.getBoundingClientRect().bottom);
+        }else if(row&&inList&&detail&&direction==="right"){
           next=controls(detail)[0];
         }else if(inDetail&&detail){
           next=nextSpatial(focused,controls(detail),direction);

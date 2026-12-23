@@ -1,3 +1,4 @@
+import { APP_NAME, APP_VERSION, UninstallKitIcon } from "./brand";
 import { ButtonItem, Focusable, Navigation, Router } from "@decky/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -688,7 +689,7 @@ export function GameSweepFullScreen() {
       <div className="gs-screen" ref={screenRef}>
         <aside className="gs-sidebar">
           <div className="gs-brand">
-            <FaBroom className="gs-brand-icon" />GameSweep
+            <UninstallKitIcon className="gs-brand-icon" />{APP_NAME}
           </div>
           <div className="gs-subbrand">SteamOS Utility</div>
           <div className="gs-nav" ref={navRef}>
@@ -713,10 +714,10 @@ export function GameSweepFullScreen() {
         <main className="gs-main">
           <header className="gs-heading">
             <div>
-              <h1 className="gs-title">GameSweep <span style={{ color: "#6f859f" }}>/</span> {title}</h1>
+              <h1 className="gs-title">{APP_NAME} <span style={{ color: "#6f859f" }}>/</span> {title}</h1>
               <div className="gs-subtitle">Compatdata and shader cache overview for SteamOS</div>
             </div>
-            <div className="gs-right-tag">Game Mode · v0.8.10</div>
+            <div className="gs-right-tag">Game Mode · v{APP_VERSION}</div>
           </header>
 
           {!!error && <div className="gs-note"><FaExclamationTriangle style={{ marginRight: 8 }} />{error}</div>}
@@ -924,7 +925,7 @@ export function GameSweepFullScreen() {
 
           {tab === "settings" && (
             <div className="gs-card gs-settings">
-              <h2 style={{ marginTop: 0 }}>GameSweep</h2>
+              <h2 style={{ marginTop: 0 }}>{APP_NAME}</h2>
               <p className="gs-muted">Version 0.7.0 · GitHub: Viber85/game_sweeper</p>
               <p className="gs-muted">Fullscreen SteamOS storage manager. Installed-game data removal requires two acknowledgments.</p>
               <div className="gs-settings-row">
@@ -979,7 +980,7 @@ export function GameSweepFullScreen() {
                 {saveProblem}
               </p>
               <div className="gs-modal-warning">
-                This does NOT mean your game has no saved progress. GameSweep might
+                This does NOT mean your game has no saved progress. UninstallKit might
                 not recognize its folder, particularly for custom Non-Steam games.
                 If you know the folder inside the game's Proton C: drive,
                 select it manually. No data has been deleted or backed up.

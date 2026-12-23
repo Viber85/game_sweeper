@@ -21,3 +21,35 @@ export function driveLabel(disk:Disk):string{
   if(disk.storage_kind==="internal")return "Internal storage";
   return disk.library.split("/").filter(Boolean).pop()||"Storage";
 }
+
+export type TrackedBytes={compat:number;shader:number};
+export function sumTracked(entries:readonly Entry[]):TrackedBytes{
+  const sum={compat:0,shader:0};
+  const seen=new Set<string>();
+  for(const entry of entries){
+    const key=entry.library+"|"+entry.id;
+    if(seen.has(key))continue;
+    seen.add(key);
+    sum.compat+=Number.isFinite(entry.prefix_bytes)&&entry.prefix_bytes>0?entry.prefix_bytes:0;
+    sum.shader+=Number.isFinite(entry.shader_bytes)&&entry.shader_bytes>0?entry.shader_bytes:0;
+  }
+  return sum;
+}
+
+/** One meter per filesystem, aggregating its distinct scanned Steam libraries. */
+export function driveBreakdowns(disks:readonly Disk[],entries:readonly Entry[]){
+  const byLibrary=new Map(disks.map(d=>[d.library,d.device_id||d.library]));
+  const groups=new Map<string,Entry[]>();
+  const unmapped:Entry[]=[];
+  for(const entry of entries){
+    const key=byLibrary.get(entry.library);
+    if(key===undefined){unmapped.push(entry);continue;}
+    const group=groups.get(key)||[];
+    group.push(entry);groups.set(key,group);
+  }
+  return {drives:uniqueDisks(disks).map(d=>({disk:d,tracked:sumTracked(groups.get(d.device_id||d.library)||[])})),unmapped:sumTracked(unmapped)};
+}
+export function trackedShare(data:TrackedBytes):number|null{
+  const total=data.compat+data.shader;
+  return total>0?data.compat/total*100:null;
+}

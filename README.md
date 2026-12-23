@@ -1,4 +1,12 @@
-# GameSweep v0.8.10
+# UninstallKit v0.8.11 (formerly GameSweep)
+
+## v0.8.11 — UninstallKit / Owl Pink
+
+- New Split U mark and Owl Pink interface. Dark warm-neutral surfaces, rounded native controls, and a fixed sidebar/header.
+- Only the game list scrolls during list navigation; the detail panel has an independent scroll area for smaller screens and long names. Scan, all filters, drive summary and exit remain visible.
+- One disk card per filesystem with accurate scanned compatdata/shader totals across its known libraries; the outer ring represents physical disk usage and the inner ring the relative split of scanned data. Unmapped data is identified rather than guessed.
+- All existing guarded cleanup, Steam-confirmed uninstall, save backups, and settings remain unchanged.
+- The Decky manifest ID, release ZIP name, backend directories, and update route remain GameSweep for safe in-place upgrades. The visible application and launcher title now say UninstallKit; Decky's plugin list may retain the legacy ID until a separately planned migration.
 
 ## v0.8.10 — Focus interface and reliable exit
 
@@ -76,7 +84,7 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 ## Installation
 
 1. Install Decky Loader on SteamOS.
-2. Download **GameSweep-v0.8.10.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
+2. Download **GameSweep-v0.8.11.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
 3. In Decky developer settings, select **Install Plugin from ZIP File** and choose the downloaded release ZIP.
 4. Select GameSweep in the Decky menu and press Open GameSweep.
 5. Open **Settings → Check for updates** to check GitHub Releases for future versions.

@@ -1,4 +1,4 @@
-name: Build & publish GameSweep preview
+name: Build & publish UninstallKit preview
 on:
   push:
     branches: [main]
@@ -88,7 +88,7 @@ jobs:
           TAG="${{ steps.package.outputs.tag }}"
           ZIP="${{ steps.package.outputs.zip }}"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "GameSweep $TAG" --notes "GameSweep $TAG - game saves backup/restore, fullscreen SteamOS storage manager, safe cleanup, offline save-only Ludusavi rules, verified HTTPS updates." --prerelease
+            gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "UninstallKit $TAG" --notes "UninstallKit $TAG (formerly GameSweep): Owl Pink redesign, Split U icon, fixed navigation and scan controls, per-drive compatdata/shader split, guarded uninstall and save backups. Legacy GameSweep package identity retained for existing installations." --prerelease
           else
             echo "Release already exists. Bump package.json version before shipping another release."
           fi
