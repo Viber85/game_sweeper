@@ -1,4 +1,8 @@
-# GameSweep v0.8.8
+# GameSweep v0.8.9
+
+## v0.8.9 — Steam Uninstall & Cleanup
+
+Modern UI, single installed Steam/Proton game only. Cleanup options now offer Uninstall & Cleanup separately. The backend requires a successful save-only backup before opening Steam's native uninstall URL. After confirming in Steam, return and choose Check uninstall & finish cleanup. The backend requires the original install directory and AppID manifest to be gone, libraries unchanged, backup hashes verified and all remaining directories pinned to the original selection. No direct deletion of game installations or manifests. Cancel stops GameSweep cleanup, not a Steam uninstall already confirmed. If save detection fails, use manual detection; Linux-native saves and games spanning multiple libraries are not supported by this workflow. The native Steam URL dialog and return flow require physical testing.
 
 ## v0.8.8 — Native Y shortcut
 
@@ -68,7 +72,7 @@ For unsupported versions of Steam's native focus tree, the handler leaves the ev
 ## Installation
 
 1. Install Decky Loader on SteamOS.
-2. Download **GameSweep-v0.8.8.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
+2. Download **GameSweep-v0.8.9.zip** from [GitHub Releases](https://github.com/Viber85/game_sweeper/releases).
 3. In Decky developer settings, select **Install Plugin from ZIP File** and choose the downloaded release ZIP.
 4. Select GameSweep in the Decky menu; it automatically enters fullscreen.
 5. Open **Settings → Check for updates** to check GitHub Releases for future versions.

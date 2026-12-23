@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {getSteamURL,openSteamUninstall} from "../src/steamUninstall.ts";
+let calls=[];
+const api={ExecuteSteamURL(url){ assert.equal(this,api); calls.push(url); }};
+const host={SteamClient:{URL:api}};
+assert.equal(getSteamURL({}),undefined);
+assert.throws(()=>openSteamUninstall("123",{}),/unavailable/);
+for (const id of ["../123","0","2147483648","123?evil","1/2"]) assert.throws(()=>openSteamUninstall(id,host),/Invalid/);
+assert.equal(calls.length,0);
+openSteamUninstall("123",host);
+assert.deepEqual(calls,["steam://uninstall/123"]);
+console.log("Steam uninstall dispatch: invalid IDs and missing client rejected; exact native URL verified.");

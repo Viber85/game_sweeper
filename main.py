@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent))
 from scanner import VERSION, read_cache, scan, write_cache
 from artwork import Artwork
+from steam_uninstall import prepare as prepare_uninstall, finish as finish_uninstall
 from batch_cleanup import prepare_batch, execute_game, CONFIRM, INSTALLED_CONFIRM
 from cleanup import (CleanupError, preview_cleanup, execute_cleanup,
                      preview_all_cleanup, execute_all_cleanup)
@@ -129,6 +130,7 @@ class Plugin:
         self.pending_deletions = {}
         self.pending_batch = None
         self.pending_restores = {}
+        self.pending_uninstall = None
         decky.logger.info("GameSweep %s ready (guarded cleanup)", VERSION)
 
     async def game_artwork(self, appid: str, title: str, game_type: str, kind: str):
@@ -298,6 +300,51 @@ class Plugin:
                 decky.logger.warning("Cleanup refused or failed: %s", exc)
                 return {"ok": False, "error": str(exc)}
 
+    async def prepare_steam_uninstall(self, library: str, appid: str, confirmation: str):
+        if confirmation != "UNINSTALL_AND_CLEANUP":
+            return {"ok": False, "error": "Explicit uninstall confirmation required"}
+        async with self.lock:
+            if self.pending_uninstall and monotonic() - self.pending_uninstall[0] < 900:
+                return {"ok": False, "error": "Finish or cancel the previous uninstall first"}
+            self.pending_uninstall = None
+            try:
+                plan = await asyncio.to_thread(prepare_uninstall, self.home, self.cache_path, library, appid)
+                token = uuid4().hex
+                self.pending_uninstall = (monotonic(), token, plan)
+                return {"ok": True, "token": token, "appid": appid, "name": plan["name"],
+                        "backup_id": plan["snapshot"]["id"]}
+            except (OSError, ValueError, RuntimeError) as exc:
+                return {"ok": False, "error": str(exc)}
+
+    async def pending_steam_uninstall(self):
+        async with self.lock:
+            if not self.pending_uninstall or monotonic() - self.pending_uninstall[0] >= 900:
+                self.pending_uninstall = None
+                return {"ok": True, "pending": False}
+            _, token, plan = self.pending_uninstall
+            return {"ok": True, "pending": True, "token": token, "appid": plan["appid"],
+                    "name": plan["name"], "backup_id": plan["snapshot"]["id"]}
+
+    async def finish_steam_uninstall(self, token: str):
+        async with self.lock:
+            pending = self.pending_uninstall
+            if not pending or pending[1] != token or monotonic() - pending[0] >= 900:
+                return {"ok": False, "error": "Uninstall review expired; rescan before cleanup"}
+            try:
+                result = await asyncio.to_thread(finish_uninstall, self.home, self.cache_path, pending[2])
+                if result["done"]:
+                    self.pending_uninstall = None
+                return {"ok": True, **result}
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.pending_uninstall = None
+                return {"ok": False, "error": str(exc)}
+
+    async def cancel_steam_uninstall(self, token: str):
+        async with self.lock:
+            if self.pending_uninstall and self.pending_uninstall[1] == token:
+                self.pending_uninstall = None
+            return {"ok": True}
+
     async def preview_save_backup(self, library: str, appid: str):
         async with self.lock:
             try:
@@ -437,4 +484,5 @@ class Plugin:
     async def _unload(self):
         self.pending_deletions.clear()
         self.pending_restores.clear()
+        self.pending_uninstall = None
         self.pending_batch = None

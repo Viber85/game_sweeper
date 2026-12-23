@@ -13,13 +13,15 @@ import {
   prepareCleanup, deleteStorage, previewSaveBackup, createSaveBackup,
   listSaveBackups, prepareSaveRestore, restoreSaveBackup, getBackupLocation,
   browseBackupFolders, chooseBackupLocation, resetBackupLocation,
-  browseSaveFolders, chooseSaveFolder, resetSaveFolder
+  browseSaveFolders, chooseSaveFolder, resetSaveFolder,
+  prepareSteamUninstall, pendingSteamUninstall, finishSteamUninstall, cancelSteamUninstall
 } from "./api";
 import type {
   Entry, ScanData, Status, GameType, CleanupKind, CleanupPreview,
   SaveSnapshot, SavePreview, RestorePreview, BackupLocation,
-  DirectoryBrowser, ManualSaveBrowser, UpdateInfo
+  DirectoryBrowser, ManualSaveBrowser, UpdateInfo, UninstallPlan
 } from "./api";
+import { getSteamURL, openSteamUninstall } from "./steamUninstall";
 import { modernStyle } from "./modernStyles";
 import { GameArtwork } from "./GameArtwork";
 import { getArtworkSettings,setArtworkEnabled,setArtworkKey,clearArtworkCache,resetArtworkMemory } from "./artwork";
@@ -34,6 +36,8 @@ import {useGameHold} from "./useGameHold";
 type View = "overview" | "games" | "backups" | "settings";
 type Dialog =
   | { kind: "cleanupChoice"; entry: Entry }
+  | { kind: "uninstallConfirm"; entry: Entry }
+  | { kind: "uninstallWait"; plan: UninstallPlan }
   | { kind: "cleanupConfirm"; entry: Entry; preview: CleanupPreview }
   | { kind: "backupPreview"; entry: Entry; preview: SavePreview }
   | { kind: "notFound"; entry: Entry; message: string }
@@ -283,6 +287,7 @@ export function ModernGameSweep(){
   },[]);
 
   useEffect(()=>{void refresh();void loadBackups();void loadLocation();},[refresh,loadBackups,loadLocation]);
+  useEffect(()=>{let mounted=true;void pendingSteamUninstall().then(plan=>{if(mounted&&plan.ok&&plan.pending&&plan.token)setDialog({kind:"uninstallWait",plan});}).catch(()=>{});return()=>{mounted=false;};},[]);
   useEffect(()=>{let live=true;void getArtworkSettings().then(r=>{if(live)setArtSettings(r);}).catch(()=>{});return ()=>{live=false;};},[]);
 
   async function changeArtwork(task:()=>Promise<ArtworkSettings>){
@@ -308,6 +313,9 @@ export function ModernGameSweep(){
     if(batchRunning.current){batchStop.current=true;setBatchStopping(true);return;}
     if(busyRef.current)return;
     if(dialog){
+      if(dialog.kind==="uninstallWait" && dialog.plan.token){
+        const token=dialog.plan.token; void handleRun(async()=>{ await cancelSteamUninstall(token); setDialog(null); await refresh(); }); return;
+      }
       if(dialog.kind==="batchReview"){
         if(dialog.preview.token)void cancelBatch(dialog.preview.token).catch(()=>{});
         setDialog({kind:"batchOptions"});setError("");return;
@@ -432,6 +440,35 @@ export function ModernGameSweep(){
     setEntry(null);setChoice(item.prefix_path&&item.shader_path?"all":item.prefix_path?"prefix":"shader");
     setAck(false);setInstalledAck(false);
     setDialog({kind:"cleanupChoice",entry:item});
+  }
+
+  // The Steam URL is dispatched only after the backend has verified the backup.
+  // Never treat successful URL dispatch as completed uninstallation.
+  function startUninstall(item:Entry){
+    void handleRun(async()=>{
+      if(!getSteamURL())throw new Error("Steam uninstall unavailable on this client");
+      const plan=await prepareSteamUninstall(item.library,item.id,"UNINSTALL_AND_CLEANUP");
+      if(!plan.ok||!plan.token||plan.appid!==item.id)throw new Error(plan.error||"Uninstall preparation failed");
+      setDialog({kind:"uninstallWait",plan});
+      try{
+        openSteamUninstall(plan.appid);
+      }catch(e){
+        await cancelSteamUninstall(plan.token);setDialog(null);
+        throw new Error("Could not open Steam uninstall: "+String(e));
+      }
+    });
+  }
+
+  function finishUninstall(plan:UninstallPlan){
+    if(!plan.token)return;
+    void handleRun(async()=>{
+      const result=await finishSteamUninstall(plan.token!);
+      if(!result.ok){setDialog(null);await refresh();throw new Error(result.error||"Cleanup blocked");}
+      if(!result.done){setError(result.message||"Steam uninstall has not completed");return;}
+      setDialog(null);setEntry(null);
+      setNotice("Steam uninstall verified for "+(result.name||plan.name)+". Remaining game data removed: "+bytes(result.bytes||0)+" (estimate). Save backup retained.");
+      await refresh();await loadBackups();
+    });
   }
 
   function prepareDelete(item:Entry,kind:CleanupKind){
@@ -627,7 +664,7 @@ export function ModernGameSweep(){
           <div>SteamOS Game Mode</div>
           <div>↑↓←→ Navigate · A Select</div>
           <div>B Back / Close</div>
-          <div>v0.8.8 test</div>
+          <div>v0.8.9 test</div>
         </div>
       </aside>
       <main ref={mainRef} className="gs-main gm-main">
@@ -735,7 +772,7 @@ export function ModernGameSweep(){
           {view==="settings"&&<div>
             <div className="gm-card gm-settings-card">
               <div className="gm-setting-line">
-                <div><div className="gm-card-title">GameSweep v0.8.8 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
+                <div><div className="gm-card-title">GameSweep v0.8.9 test</div><div className="gm-note">Fullscreen interface · test release</div></div>
                 <Action onClick={checkForUpdates} disabled={updateLoading}><FaSyncAlt/> {updateLoading?"Checking…":"Check updates"}</Action>
               </div>
               {update?.error?<div className="gm-banner error">{update.error}</div>:
@@ -826,6 +863,8 @@ export function ModernGameSweep(){
           dialog.kind==="batchReport"?"Batch cleanup report":
           dialog.kind==="cleanupChoice"?"Clean up game data":
           dialog.kind==="cleanupConfirm"?"Confirm permanent deletion":
+          dialog.kind==="uninstallConfirm"?"Uninstall & Cleanup":
+          dialog.kind==="uninstallWait"?"Finish Steam uninstall":
           dialog.kind==="backupPreview"?"Back up save files":
           dialog.kind==="notFound"?"Save files not detected":
           dialog.kind==="restoreConfirm"?"Restore save files":
@@ -873,7 +912,7 @@ export function ModernGameSweep(){
             {dialog.kind==="batchProgress"?<p>{batchStopping?"Stopping before the next game. Current operation cannot be undone.":"Games are processed sequentially. Do not close Steam or disconnect storage."}</p>:null}
           </>:null}
           {dialog.kind==="cleanupChoice"?<>
-            <p>Choose what to remove from <strong>{dialog.entry.name}</strong>. The game itself will not be uninstalled.</p>
+            <p>Choose what to remove from <strong>{dialog.entry.name}</strong>. Cleanup only leaves the game installed.</p>
             <div className="gm-modal-rows"><span>Compatdata: {bytes(dialog.entry.prefix_bytes)}</span><span>Shader cache: {bytes(dialog.entry.shader_bytes)}</span></div>
             {([
               ["prefix","Proton prefix / compatdata",dialog.entry.prefix_path],
@@ -888,7 +927,21 @@ export function ModernGameSweep(){
             <div className="gm-modal-warning">Deleting compatdata may erase local saves and settings. Close the game first.</div>
             <div className="gm-modal-actions">
               <Action kind="primary" disabled={busy} onClick={()=>prepareDelete(dialog.entry,choice)}>Review selected cleanup</Action>
+              {dialog.entry.status==="installed"&&dialog.entry.game_type==="steam"&&dialog.entry.prefix_path?
+                <Action kind="danger" disabled={busy||!!scan?.missing_libraries?.length} onClick={()=>{setAck(false);setDialog({kind:"uninstallConfirm",entry:dialog.entry});}}>Uninstall & Cleanup</Action>:null}
             </div>
+          </>:null}
+          {dialog.kind==="uninstallConfirm"?<>
+            <p>Uninstall <strong>{dialog.entry.name}</strong> using Steam, then clean its remaining Proton prefix and shader cache.</p>
+            <div className="gm-modal-rows"><span>AppID: {dialog.entry.id}</span><span>Game data: {bytes(dialog.entry.bytes)} (excludes installed game size)</span><span>Save backup: required before Steam uninstall</span></div>
+            <div className="gm-modal-warning">Close the game and allow Steam Cloud to sync. Only identified Proton saves are backed up; other files and settings may be lost. If no saves are found, select the save folder manually first. Native Linux saves are not supported.</div>
+            <ConfirmCheck value={ack} onChange={setAck}>I authorize Steam to uninstall this game and permanent cleanup of its local game data.</ConfirmCheck>
+            <Action kind="danger" disabled={busy||!ack} onClick={()=>startUninstall(dialog.entry)}>{busy?"Creating save backup…":"Back up & open Steam uninstall"}</Action>
+          </>:null}
+          {dialog.kind==="uninstallWait"?<>
+            <p>Save backup created for <strong>{dialog.plan.name}</strong>. Confirm the uninstall in Steam, then return here.</p>
+            <div className="gm-modal-info">GameSweep will not remove any leftover data until Steam has removed the installation and the backup is verified. Cancel / Back stops GameSweep cleanup, not Steam's own uninstall.</div>
+            <Action kind="danger" disabled={busy} onClick={()=>finishUninstall(dialog.plan)}>Check uninstall & finish cleanup</Action>
           </>:null}
           {dialog.kind==="cleanupConfirm"?<>
             <p>Double-check the selection. This operation cannot be undone and does not uninstall the game.</p>

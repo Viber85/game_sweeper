@@ -242,3 +242,15 @@ export function bytes(value: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   return (value / Math.pow(1024, unitIndex)).toFixed(unitIndex ? 1 : 0) + " " + units[unitIndex];
 }
+
+export type UninstallPlan = {
+  ok: boolean; pending?: boolean; token?: string; appid?: string; name?: string; backup_id?: string; error?: string;
+};
+export type UninstallResult = {
+  ok: boolean; done?: boolean; message?: string; error?: string; name?: string; bytes?: number;
+  removed_kinds?: string[]; already_removed?: string[];
+};
+export const prepareSteamUninstall = callable<[library: string, appid: string, confirmation: string], UninstallPlan>("prepare_steam_uninstall");
+export const pendingSteamUninstall = callable<[], UninstallPlan>("pending_steam_uninstall");
+export const finishSteamUninstall = callable<[token: string], UninstallResult>("finish_steam_uninstall");
+export const cancelSteamUninstall = callable<[token: string], {ok:boolean}>("cancel_steam_uninstall");
